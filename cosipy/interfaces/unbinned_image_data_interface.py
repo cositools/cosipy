@@ -53,8 +53,8 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
 
         \\lambda_j(x_i) = F_j dOmega A_eff(j, t_i) P(x_i | j, t_i) e(t_i) V_j(t_i)
 
-    where e is the live fraction and V_j is 0 while the Earth blocks pixel j.
-    Lambda integrates the same quantity, so the exposure carries the same
+    where e is the live fraction and V_j is 0 while the Earth blocks pixel j
+    (always 1 with ``earth_occultation=False``).  Lambda integrates the same quantity, so the exposure carries the same
     livetime and Earth occultation as the per-event densities.  Leave either
     out of one side only and the flux scale is biased.
 
@@ -103,6 +103,8 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
         response_matrix=None,
         background_models=None,
         n_time_samples=50000,
+        event_fraction=1.0,
+        earth_occultation=True,
         name="UnbinnedImageDataInterfaceMono",
     ):
         """
@@ -121,11 +123,11 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
             biases the image as well as the flux scale.
         events : :py:class:`cosipy.interfaces.EmCDSEventDataInSCFrameInterface`
             Time-tagged event list in the spacecraft frame.  Every event must
-            fall within ``sc_history``.  The list must also hold every
-            selected event recorded during it, since the exposure integrates
-            the whole history.  For a subsample or a time split, pass the
-            matching ``sc_history.select_interval(...)``, or scale
-            ``exposure_map`` and the background totals by the kept fraction.
+            fall within ``sc_history``.  The exposure integrates the whole
+            history, so the list must hold every selected event recorded
+            during it, or a random subsample declared with
+            ``event_fraction``.  For a contiguous time window, pass the
+            matching ``sc_history.select_interval(...)`` instead.
         nside : int
             HEALPix nside of the galactic model map (RING scheme).
         sc_history : :py:class:`cosipy.spacecraftfile.SpacecraftHistory`
@@ -142,8 +144,9 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
             must contain ``energy``.
         exposure_map : array-like, optional
             Pre-computed per-pixel exposure of shape ``(npix,)`` in cm^2 s sr
-            (effective area x visible livetime x pixel solid angle).  Computed
-            from ``sc_history`` when omitted.
+            (effective area x visible livetime x pixel solid angle) over the
+            whole ``sc_history``, before ``event_fraction`` is applied.
+            Computed from ``sc_history`` when omitted.
         response_matrix : array-like, optional
             Pre-computed sky response of shape ``(npix, n_events)``.  Building
             it costs one IRF evaluation per pixel over the whole event list, so
@@ -168,6 +171,10 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
             1.0 reproduces the registered rate.  Use ``background_rate`` to
             convert a fitted normalization back to Hz.
 
+            The total is the expected count over the whole ``sc_history``,
+            within the same event selection as ``events`` and before
+            ``event_fraction`` is applied.
+
             The per-event densities should carry the live fraction, as the
             source densities do.  :py:class:`FreeNormNFUnbinnedBackground`
             does.  :py:class:`FreeNormBackgroundInterpolatedDensityTimeTagEmCDS`
@@ -185,6 +192,24 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
             50000.  A history with no
             more intervals than this is integrated exactly.  Memory does not
             grow with it, but run time does.
+        event_fraction : float, optional
+            Fraction of the selected events recorded during ``sc_history``
+            that ``events`` holds, e.g. after a random subsample.  Thinning a
+            Poisson process by p gives one of intensity p times the original,
+            so every expected total -- the exposure and each background
+            total -- is scaled by it here.  The per-event densities are not:
+            scaling all of them would only add a constant to the
+            log-likelihood.  Do not scale the background densities yourself.
+            The source densities are not scaled, so that would make every
+            event 1/p times less likely under the background than under the
+            sky, and the fitted background normalization goes to zero.
+        earth_occultation : bool, optional
+            Whether the Earth blocks the sky.  If True (default), a pixel
+            contributes nothing to an event, or to the exposure, while the
+            Earth is between it and the spacecraft.  If False the whole sky is
+            visible at all times, e.g. to see how much occultation changes a
+            result.  The exposure and the per-event densities follow the same
+            setting, so they stay consistent either way.
         name : str, optional
             Name of this dataset.
         """
@@ -194,6 +219,14 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
         self._events = events
         self._sc_history = sc_history
         self._n_time_samples = int(n_time_samples)
+
+        self._event_fraction = float(event_fraction)
+        if not 0.0 < self._event_fraction <= 1.0:
+            raise ValueError(
+                f"event_fraction must be in (0, 1], got {self._event_fraction}"
+            )
+
+        self._earth_occultation = bool(earth_occultation)
 
         self._nside = nside
         self._npix = hp.nside2npix(nside)
@@ -282,11 +315,12 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
         # Spacecraft location at each distinct event time, for Earth
         # occultation.  SpacecraftHistory needs strictly increasing timestamps,
         # hence the unique.
-        unique_unix, self._event_time_index = np.unique(event_unix, return_inverse=True)
-        if len(unique_unix) < 2:
-            raise ValueError("events must span at least two distinct timestamps")
-        self._sc_at_events = sc_history.interp(Time(unique_unix, format="unix", scale="utc"))
-        self._sc_at_events.cache_earth_occ = True
+        if self._earth_occultation:
+            unique_unix, self._event_time_index = np.unique(event_unix, return_inverse=True)
+            if len(unique_unix) < 2:
+                raise ValueError("events must span at least two distinct timestamps")
+            self._sc_at_events = sc_history.interp(Time(unique_unix, format="unix", scale="utc"))
+            self._sc_at_events.cache_earth_occ = True
 
         # --- Exposure map ---
         if exposure_map is None:
@@ -298,7 +332,8 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
                     f"exposure_map must have shape ({self._npix},), got {exposure.shape}"
                 )
             self._exposure_map = Histogram(
-                self._model_axes, contents=exposure.reshape(self._npix, 1)
+                self._model_axes,
+                contents=exposure.reshape(self._npix, 1) * self._event_fraction,
             )
 
         # --- Background models ---
@@ -400,14 +435,15 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
         for j, (v_att, v_gcrs) in enumerate(zip(self._att_vecs, self._gcrs_vecs)):
             photons = self._photons_from_direction(self._rot_to_sc @ v_att)
 
-            occluded = self._sc_at_events._get_earth_occ(v_gcrs)[self._event_time_index]
-
             matrix[j, :] = asarray(
                 self._irf.differential_effective_area_cm2(photons, self._events),
                 np.float64,
             )
             matrix[j, :] *= self._event_live_fraction
-            matrix[j, occluded] = 0.0
+
+            if self._earth_occultation:
+                occluded = self._sc_at_events._get_earth_occ(v_gcrs)[self._event_time_index]
+                matrix[j, occluded] = 0.0
 
             if (j + 1) % 100 == 0 or (j + 1) == self._npix:
                 logger.info("... %.1f%% complete.", 100.0 * (j + 1) / self._npix)
@@ -431,10 +467,15 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
 
     @property
     def exposure_map(self):
-        """Per-pixel exposure in cm^2 s sr, with ``self.model_axes``."""
+        """Per-pixel exposure in cm^2 s sr, with ``self.model_axes``.
+
+        Scaled by ``event_fraction``, since this is the exposure the
+        likelihood and the RL M-step use.
+        """
 
         if self._exposure_map is None:
-            self._exposure_map = self._build_exposure_map(self._n_time_samples)
+            exposure = self._build_exposure_map(self._n_time_samples)
+            self._exposure_map = exposure * self._event_fraction
 
         return self._exposure_map
 
@@ -449,7 +490,7 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
         """Integrate the effective area over the spacecraft history.
 
         Each interval contributes its livetime, or nothing while the Earth
-        blocks the pixel.  The pixel solid angle is folded in so that the RL
+        blocks the pixel (unless ``earth_occultation`` is False).  The pixel solid angle is folded in so that the RL
         M-step denominator matches the ``pixarea`` factor applied in
         ``calc_source_expectation`` and ``calc_T_product`` -- model fluxes are
         per steradian.  This is the same convention as
@@ -502,6 +543,13 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
         # and a long history, so the pixels go to the IRF in blocks.
         block = max(1, _MAX_PHOTONS_PER_CALL // n_t)
 
+        # Without occultation every pixel sees the same livetime.
+        livetime = None
+        if not self._earth_occultation:
+            livetime = sc.get_source_visibility().to_value(u.s)
+            if chunk_starts is not None:
+                livetime = np.add.reduceat(livetime, chunk_starts)
+
         exposure = np.empty(self._npix, dtype=float)
         cache_earth_occ = sc.cache_earth_occ
         sc.cache_earth_occ = True
@@ -522,9 +570,12 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
                 # computed one pixel at a time rather than as an
                 # (npix, n_intervals) array.
                 for j in range(start, stop):
-                    visible = sc.get_source_visibility(self._gcrs_vecs[j]).to_value(u.s)
-                    if chunk_starts is not None:
-                        visible = np.add.reduceat(visible, chunk_starts)
+                    if livetime is None:
+                        visible = sc.get_source_visibility(self._gcrs_vecs[j]).to_value(u.s)
+                        if chunk_starts is not None:
+                            visible = np.add.reduceat(visible, chunk_starts)
+                    else:
+                        visible = livetime
                     exposure[j] = aeff[:, j - start] @ visible  # cm^2 s
 
                 logger.info("... %.1f%% complete.", 100.0 * stop / self._npix)
@@ -552,6 +603,8 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
         model : :py:class:`cosipy.interfaces.ExpectationDensityInterface` or tuple
             Either an object providing ``expectation_density()`` and
             ``expected_counts()``, or a ``(per_event_density, total)`` pair.
+            The total is scaled by ``event_fraction`` here; the density is
+            not.
         """
 
         if hasattr(model, "expectation_density"):
@@ -567,6 +620,8 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
                 f"background model '{key}' must have shape ({self._n_events},), "
                 f"got {density.shape}"
             )
+
+        total *= self._event_fraction
 
         self._bkg_models[key] = self._dataspace_histogram(density, total)
         self._summed_bkg_models[key] = total
@@ -585,12 +640,14 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
         Returns
         -------
         :py:class:`astropy.units.Quantity`
-            Expected background counts per second of livetime, in Hz.
+            Expected background counts per second of livetime, in Hz, before
+            ``event_fraction`` is applied.
         """
 
         livetime = self._sc_history.livetime.sum()
+        total = self.summed_bkg_model(key) / self._event_fraction
 
-        return (norm * self.summed_bkg_model(key) / livetime).to(u.Hz)
+        return (norm * total / livetime).to(u.Hz)
 
     # ------------------------------------------------------------------
     # Interface methods
