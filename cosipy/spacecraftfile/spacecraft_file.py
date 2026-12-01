@@ -1688,7 +1688,7 @@ class SpacecraftHistory:
 
         return ax
 
-    def plot_pointing(self, time: Time, fov: Quantity = 60 * u.deg,
+    def plot_pointing(self, time: Time, fov: Quantity = "60 deg",
                       ax=None, nside=128):
         """
         Plot the SC z-axis, field of view and the region occulted by
@@ -1698,8 +1698,9 @@ class SpacecraftHistory:
         ----------
         time : Time
             Scalar time within the history.
-        fov : Quantity
-            Radius of the field of view around the z-axis.
+        fov : Quantity or str
+            Radius of the field of view around the z-axis, e.g.
+            ``60*u.deg`` or ``"60 deg"``.
         ax : mhealpy 'mollview' axes, optional
             A new figure is created by default.
         nside : int
@@ -1722,7 +1723,7 @@ class SpacecraftHistory:
         earth_radius = np.arcsin(self._r_earth * u.km / location.distance)
 
         for center, radius, color in [(nadir, earth_radius, 'C0'),
-                                      (zaxis, fov, 'C1')]:
+                                      (zaxis, Quantity(fov), 'C1')]:
             disc = HealpixMap(nside=nside, coordsys='galactic',
                               data=np.full(12 * nside ** 2, np.nan))
             disc[disc.query_disc(center.cartesian.xyz.value,
