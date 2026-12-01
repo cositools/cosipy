@@ -28,7 +28,9 @@ jobs:
           auto-activate-base: true
       - name: Install dependencies OpenMP
         run: |
-          conda install -c conda-forge healpy pytorch
+          # sphericart-torch requires torch<2.15. Otherwise pip replaces the
+          # conda torch with a PyPI wheel, which aborts on import
+          conda install -c conda-forge healpy "pytorch<2.15"
       - name: Verify Python environment
         env:
           EXPECTED_PYTHON_VERSION: ${{ matrix.python-version }}
