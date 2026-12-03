@@ -111,6 +111,21 @@ class ThreeMLPluginInterface(PluginPrototype):
 
         return self._like.get_log_like()
 
+    def get_deviance_residuals(self):
+        """
+        Signed deviance residuals, one per data bin, from the underlying
+        likelihood (sum of squares = -2 log L + constant). Required only by
+        least-squares minimizers (3ML LEAST_SQUARES).
+        """
+        if not hasattr(self._like, "get_deviance_residuals"):
+            raise NotImplementedError(
+                f"{type(self._like).__name__} does not provide deviance residuals")
+
+        # Same as get_log_like: sync the bkg parameters first
+        self._update_bkg_parameters()
+
+        return self._like.get_deviance_residuals()
+
     def inner_fit(self):
         """
         Required for 3ML fit.
