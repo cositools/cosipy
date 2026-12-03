@@ -1,12 +1,9 @@
 import numpy as np
-
 import matplotlib.pyplot as plt
-
-#from docs.tutorials.spectral_fits.extended_source_fit.diffuse_511_spectral_fit import skymap
-#from docs.tutorials.apps.grbs_dc4_withbkestimation import save_path
 
 
 ##### PLOTTING
+
 def get_ene(data):
     """
     Computes the central energy and the half-width of each energy bin
@@ -137,7 +134,186 @@ def plot_fit(sou, cts_exp, figname):
     ax[1].set_xlabel("Energy (keV)")
     #
     plt.savefig(figname)
-    # plt.show()
     plt.close(fig)
     return ()
+
+def plot_lightcurve(tmeds, rates, e_tmeds=None, e_rates=None, figname=None,
+                    title=None, binning_method=None, time_zero=None,
+                    color="purple", figsize=(8, 5)):
+    """
+    Plot a point source count-rate light curve with error bars and save it to file.
+
+    Parameters
+    ----------
+    tmeds : array-like
+        Array of central time values for each bin (unix seconds).
+    rates : array-like
+        Array of measured count rates in each bin (counts/s).
+    e_tmeds : array-like, optional
+        Array of half-durations (symmetric time errors) for each bin.
+    e_rates : array-like, optional
+        Array of uncertainties on the count rates.
+    figname : str or pathlib.Path, optional
+        Path where the figure will be saved. If None, the figure is not saved to disk.
+    title : str, optional
+        Title of the plot. If None, defaults to 'Point Source Light Curve'
+        (including the binning method if specified).
+    binning_method : str, optional
+        Name of the binning strategy ('native', 'equal_size', 'min_sn').
+    time_zero : float, optional
+        Reference start time (unix seconds). If provided, times are plotted
+        relative to this epoch (i.e. Time - time_zero) in seconds.
+    color : str, optional
+        Color of the data points and error bars (default: 'purple').
+    figsize : tuple, optional
+        Figure dimensions in inches (default: (8, 5)).
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+        The created matplotlib Figure object.
+    ax : matplotlib.axes.Axes
+        The created matplotlib Axes object.
+    """
+    fig, ax = plt.subplots(figsize=figsize)
+
+    if time_zero is not None:
+        x = np.asarray(tmeds) - time_zero
+        xlabel = f"Time - {time_zero:.1f} (s)"
+    else:
+        x = tmeds
+        xlabel = "Time (unix seconds)"
+
+    ax.errorbar(
+        x,
+        rates,
+        xerr=e_tmeds,
+        yerr=e_rates,
+        color=color,
+        fmt="o",
+        capsize=0,
+    )
+
+    ax.set_xscale("linear")
+    ax.set_yscale("linear")
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel("Total Rate in mask (counts/s)")
+
+    if title is None:
+        if binning_method is not None:
+            title = f"Point Source Light Curve ({binning_method} binning)"
+        else:
+            title = "Point Source Light Curve"
+    ax.set_title(title)
+
+    fig.tight_layout()
+
+    if figname is not None:
+        plt.savefig(figname)
+        plt.close(fig)
+
+    return fig, ax
+
+
+def plot_flux_lightcurve(tmeds, rates, e_tmeds=None, e_rates=None,
+                         fls=None, e_low_fls=None, e_hi_fls=None,
+                         pars_dict=None,
+                         figname_flux=None, figname_pars=None,
+                         binning_method=None, time_zero=None):
+    """
+    Plot flux light curve, count rate, and fitted parameters time series as auxiliary functions.
+
+    Parameters
+    ----------
+    tmeds : array-like
+        Array of central time values for each bin (unix seconds).
+    rates : array-like
+        Array of source expected count rates in each bin (counts/s).
+    e_tmeds : array-like, optional
+        Array of half-durations (symmetric time errors) for each bin.
+    e_rates : array-like, optional
+        Array of uncertainties on the count rates.
+    fls : array-like, optional
+        Array of fitted integrated fluxes [photons s^-1 cm^-2].
+    e_low_fls : array-like, optional
+        Array of negative flux uncertainties.
+    e_hi_fls : array-like, optional
+        Array of positive flux uncertainties.
+    pars_dict : dict, optional
+        Dictionary mapping parameter names to tuples of (values_array, errors_array).
+    figname_flux : str or pathlib.Path, optional
+        Path where the Flux and Rate figure will be saved.
+    figname_pars : str or pathlib.Path, optional
+        Path where the Free Parameters figure will be saved.
+    binning_method : str, optional
+        Name of the binning strategy used ('native', 'equal_size', 'min_sn').
+    time_zero : float, optional
+        Reference start time (unix seconds). If provided, times are plotted
+        relative to this epoch (i.e. Time - time_zero) in seconds.
+
+    Returns
+    -------
+    fig_flux, fig_pars : tuple of matplotlib.figure.Figure (or None)
+        The created matplotlib Figure objects.
+    """
+    if time_zero is not None:
+        x = np.asarray(tmeds) - time_zero
+        xlabel = f"Time - {time_zero:.1f} (s)"
+    else:
+        x = tmeds
+        xlabel = "Time (unix seconds)"
+
+    fig_flux = None
+    if fls is not None and len(fls) > 0:
+        fig_flux, axs = plt.subplots(2, 1, sharex=True, figsize=(8, 7))
+
+        # 1. Flux Lightcurve
+        yerr_fl = None
+        if e_low_fls is not None and e_hi_fls is not None:
+            yerr_fl = [e_low_fls, e_hi_fls]
+        axs[0].errorbar(x, fls, xerr=e_tmeds, yerr=yerr_fl, fmt='o', color='navy', capsize=2)
+        axs[0].set_ylabel(r"0.1 --10.0 MeV Flux ($\mathrm{ph\ s^{-1}\ cm^{-2}}$)")
+        title = "Point Source Flux Light Curve"
+        if binning_method:
+            title += f" ({binning_method} binning)"
+        axs[0].set_title(title)
+        axs[0].grid(True, linestyle=":", alpha=0.6)
+
+        # 2. Count Rate
+        axs[1].errorbar(x, rates, xerr=e_tmeds, yerr=e_rates, fmt='o', color='purple', capsize=2)
+        axs[1].set_xlabel(xlabel)
+        axs[1].set_ylabel("Source Exp.Rate (counts/s)")
+        axs[1].grid(True, linestyle=":", alpha=0.6)
+
+        fig_flux.tight_layout()
+        if figname_flux is not None:
+            plt.savefig(figname_flux, dpi=150)
+            plt.close(fig_flux)
+
+    fig_pars = None
+    if pars_dict and len(pars_dict) > 0:
+        npar = len(pars_dict)
+        fig_pars, axs_p = plt.subplots(npar, 1, sharex=True, figsize=(8, max(2.5 * npar, 4)))
+        if npar == 1:
+            axs_p = [axs_p]
+
+        for i, (par_name, (vals, errs)) in enumerate(pars_dict.items()):
+            short_name = par_name.split(".")[-1]
+            axs_p[i].errorbar(x, vals, xerr=e_tmeds, yerr=errs, fmt='o', color='crimson', capsize=2)
+            axs_p[i].set_ylabel(short_name)
+            axs_p[i].grid(True, linestyle=":", alpha=0.6)
+            if i == 0:
+                p_title = "Fitted Free Parameters vs Time"
+                if binning_method:
+                    p_title += f" ({binning_method} binning)"
+                axs_p[i].set_title(p_title)
+
+        axs_p[-1].set_xlabel(xlabel)
+        fig_pars.tight_layout()
+        if figname_pars is not None:
+            plt.savefig(figname_pars, dpi=150)
+            plt.close(fig_pars)
+
+    return fig_flux, fig_pars
+
 

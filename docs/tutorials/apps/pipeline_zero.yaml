@@ -297,7 +297,6 @@ tsdetect:
       tstart: null
       tstop: null
   multiresolution: false
-  coo_sys: "local"
   nside: 8  #nside of ts map /max nside for moc_ts_map
   energy_channels: [2, 3]
   cpu_cores: null #If set to null, default is max_cores-1
@@ -360,3 +359,75 @@ threemlfit_band:
     kwargs:
       tstart: null
       tstop: null
+
+lightcurve_in_counts:
+  lc_method: "counts_in_mask"   # Options: "counts_in_mask" or "flux_lightcurve"
+  sc_file: DC4_final_530km_3_month_with_slew_1sbins_GalacticEarth_SAA.fits
+  data:
+    class: DataInterfaceTBD
+    args:
+      - tsel_binned_data_local_galbk_grbdc3.hdf5
+    kwargs:
+      input_yaml: bin_galbk_grbdc3.yaml
+  background: # This is a list of background component
+    class: ExpectationInterfaceTBD
+    args:
+      - null
+    kwargs:
+      input_yaml: null
+  response:
+    class: ExpectationInterfaceTBD
+    args:
+      - ResponseContinuum.o3.e100_10000.b10log.s10396905069491.m2284.filtered.nonsparse.binnedimaging.imagingresponse.h5
+  cuts:
+    class: EventCutInterfaceTBD
+    args:
+    kwargs:
+      tstart: null
+      tstop:  null
+  model: #null #Not needed for method counts in mask
+  l: 27.3946
+  b: -33.7314
+  nside: 16             # HEALPix resolution for the PSR map
+  containment: 0.5      # CDS mask containment fraction (e.g., 0.5 = 50% encircled energy)
+  binning:
+    method: "native"    # Options: "native", "equal_size", "min_sn"
+    nbins: null         # Total number of equal bins (for equal_size)
+    min_sn: null        # Minimum S/N threshold per bin (for min_sn)
+
+lightcurve_in_flux:
+  lc_method: "flux_lightcurve"   # Options: "counts_in_mask" or "flux_lightcurve"
+  sc_file: DC4_final_530km_3_month_with_slew_1sbins_GalacticEarth_SAA.fits
+  data:
+    class: DataInterfaceTBD
+    args:
+      - tsel_binned_data_local_galbk_grbdc3.hdf5
+    kwargs:
+      input_yaml: bin_galbk_grbdc3.yaml
+  background: # This is a list of background component
+    class: ExpectationInterfaceTBD
+    args:
+      - binned_data_local_galbkfull.hdf5
+    kwargs:
+      input_yaml: bin_galbkfull.yaml
+  response:
+    class: ExpectationInterfaceTBD
+    args:
+      - ResponseContinuum.o3.e100_10000.b10log.s10396905069491.m2284.filtered.nonsparse.binnedimaging.imagingresponse.h5
+  cuts:
+    class: EventCutInterfaceTBD
+    args:
+    kwargs:
+      tstart: null
+      tstop:  null
+  model: # This is a list of sources that will be read by astromodels.core.model_parser.ModelParser
+    template_grb (point source): *template_band
+  l: null
+  b: null
+  nside: null             # HEALPix resolution for the PSR map
+  containment: null      # CDS mask containment fraction (e.g., 0.5 = 50% encircled energy)
+  binning:
+    method: "min_sn"    # Options: "native", "equal_size", "min_sn"
+    nbins: null         # Total number of equal bins (for equal_size)
+    min_sn: 10        # Minimum S/N threshold per bin (for min_sn)
+
