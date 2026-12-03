@@ -480,11 +480,7 @@ class UnbinnedImageDataInterfaceMono(ImageDeconvolutionDataInterfaceBase):
         return self._exposure_map
 
     def _exposure_per_pixel(self):
-        contents = self.exposure_map.contents
-        if hasattr(contents, "value"):
-            contents = contents.value
-
-        return np.asarray(contents, dtype=float)[:, 0]
+        return np.asarray(self.exposure_map.contents, dtype=float)[:, 0]
 
     def _build_exposure_map(self, n_time_samples):
         """Integrate the effective area over the spacecraft history.
