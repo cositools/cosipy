@@ -238,6 +238,54 @@ tutorials:
         COSI-SMEX/DC2/Data/Backgrounds/albedo_photons_3months_unbinned_data.fits.gz:
           checksum: 4c125410d8f127d7e12682f008d5651d
 
+    # Needs ~19 GB of memory and ~35 min at NSIDE 16 (less at the notebook's NSIDE 8);
+    # the response unzips to 19.3 GB.
+    imaging_511_unbinned:
+      notebook:
+        - image_deconvolution/Unbinned-ImageDeconvolution-Tutorial.ipynb
+      wasabi_files:
+        # The 15 sources of the notebook's SOURCE_KEYS, in the same order.
+        # Galactic bulge and disk
+        COSI-SMEX/DC3/Data/Sources/Broad_Bulge_511_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: ef1d054dc13303894bb22b99ede9dfda
+        COSI-SMEX/DC3/Data/Sources/Narrow_Bulge_511_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: a1f1575bb05bbfd94bb01861e5bdbc07
+        COSI-SMEX/DC4/Data/Sources/Positrons_Central_Source_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: ebe53c62a3edc21124d7e51dcc67f960
+        COSI-SMEX/DC4/Data/Sources/positrons_thin_disk_line_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: 36283cfb45f70c408bc29a10b6d26ea2
+        # Positrons from radioactive decay
+        COSI-SMEX/DC3/Data/Sources/Positrons_from_26Al_line_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: f560b0be973fe49a6994a96f2dbdf9c3
+        COSI-SMEX/DC3/Data/Sources/Positrons_from_44Ti_line_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: 821bd7f37d1593dbf82d12ca58b95dd6
+        # Compact and extragalactic sources
+        COSI-SMEX/DC4/Data/Sources/LMC_511_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: c1a36a5fa468ec442462190dbb82ae40
+        COSI-SMEX/DC4/Data/Sources/M31_511_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: 098266ffdf65576a44e8fbdcfdc948cd
+        COSI-SMEX/DC4/Data/Sources/Virgo_511_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: f89cd7c8e3873697223eef74413075b4
+        COSI-SMEX/DC3/Data/Sources/Vela_SNR_511_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: d42a16a641081fccd160bb72f9b330e3
+        COSI-SMEX/DC3/Data/Sources/nova_co_511keV_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: 8185edf8b62d64bb7f94b2d7f7da2ff1
+        # Globular clusters
+        COSI-SMEX/DC3/Data/Sources/Globular_Cluster_NGC_6121_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: 1542d17df238b789a0824ae00e969ced
+        COSI-SMEX/DC3/Data/Sources/Globular_Cluster_NGC_6397_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: 9e64b4d9051ac1bbe40fb1c25e1da0da
+        COSI-SMEX/DC3/Data/Sources/Globular_Cluster_Omega_Cen_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: 12e84e79c7464add844276c02b8ecdbd
+        COSI-SMEX/DC3/Data/Sources/Globular_Cluster_Tuc_47_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: 38ed377907027cc39977a8ff5793fcd3
+        # Spacecraft history and response
+        COSI-SMEX/DC4/Data/Orientation/DC4_final_530km_3_month_with_slew_1sbins_GalacticEarth_SAA.fits:
+          checksum: 1b851c042acf4c909798e2401e9d2e38
+        COSI-SMEX/develop/Data/Responses/ResponseContinuum.area.relative.nonsparse.h5.zip:
+          checksum: 2a5ab4f227608349f934d219ffebc2f4 # MD5 of the unzipped .h5
+          unzip: True
+
 # the folowing tutorial is commented out because it takes a really long time to run
 
 #    imaging_511_scatt:
