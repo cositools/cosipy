@@ -1,6 +1,9 @@
 from astropy.io.misc import yaml
 from cosipy.response import FullDetectorResponse
 from cosipy import BinnedData
+import logging
+logger = logging.getLogger(__name__)
+
 
 def write_yaml(udata_path, ori_path, resp_path, dt, tmin, tmax, bin_yaml_path):
     """
@@ -64,4 +67,5 @@ def get_binned_data(yaml_path, udata_path, bdata_name, psichi_coo, sparse=True):
                          make_binning_plots=False, sparse=sparse)
 
     return ()
+
 
