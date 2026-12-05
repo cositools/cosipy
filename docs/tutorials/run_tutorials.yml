@@ -285,6 +285,9 @@ tutorials:
         COSI-SMEX/develop/Data/Responses/ResponseContinuum.area.relative.nonsparse.h5.zip:
           checksum: 2a5ab4f227608349f934d219ffebc2f4 # MD5 of the unzipped .h5
           unzip: True
+        # Injected sky, for the comparison at the end
+        COSI-SMEX/develop/Data/Products_and_Templates/Sky_Models/total_511_model_map_509_513keV.fits:
+          checksum: 5ef812c6820592563ab9d6e1d55ac265
 
 # the folowing tutorial is commented out because it takes a really long time to run
 
