@@ -16,7 +16,7 @@ from cosipy.image_deconvolution import (
     DataInterfaceCollection,
     RichardsonLucyAdvanced,
 )
-from cosipy.interfaces.unbinned_image_data_interface import (
+from cosipy.interfaces.unbinned_image_data_interface_mono import (
     UnbinnedImageDataInterfaceMono,
 )
 from cosipy.spacecraftfile import SpacecraftHistory
@@ -271,7 +271,7 @@ def test_exposure_does_not_depend_on_batching(monkeypatch, n_time_samples, max_p
 
     # 1 sends one pixel per IRF call; 100 leaves a short last block.
     monkeypatch.setattr(
-        "cosipy.interfaces.unbinned_image_data_interface._MAX_PHOTONS_PER_CALL",
+        "cosipy.interfaces.unbinned_image_data_interface_mono._MAX_PHOTONS_PER_CALL",
         max_photons,
     )
     batched = interface._build_exposure_map(n_time_samples).contents
@@ -395,7 +395,7 @@ def test_events_in_dead_intervals_warn(caplog):
     # Two events in the dead first interval, two in live ones.
     events = FakeEvents(sc_history.tstart + np.array([10.0, 20.0, 100.0, 200.0]) * u.s)
 
-    with caplog.at_level(logging.WARNING, logger="cosipy.interfaces.unbinned_image_data_interface"):
+    with caplog.at_level(logging.WARNING, logger="cosipy.interfaces.unbinned_image_data_interface_mono"):
         interface = make_interface(sc_history, events, earth_occultation=False)
 
     assert "2 events fall in zero-livetime intervals" in caplog.text
