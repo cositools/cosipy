@@ -104,9 +104,7 @@ The naive "statistical noise" argument (a bin holding a fraction f of a
 pair's probability has ~1/sqrt(n_samples * f) relative noise) badly
 undersells how much `n_samples` actually matters here, and isn't the
 dominant effect in practice. The real driver, found empirically while
-validating this against a GRB fit (see the "Signal-only fit" tutorial
-notebook, docs/tutorials/spectral_fits/continuum_fit/grb/
-example_grb_fit_nf_response_full_detector.ipynb): if `n_samples` is small
+validating this against a GRB fit: if `n_samples` is small
 relative to the number of (Em, Phi, PsiChi) output bins, many bins end up at
 *exactly* zero purely from sampling sparsity -- e.g. n_samples=100_000
 against ~230,000 bins is under 0.5 samples/bin on average. A real event
