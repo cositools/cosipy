@@ -231,6 +231,10 @@ class FreeNormSpectralBinnedBackground(FreeNormBinnedBackground):
     - ``c_<suffix>``: the shape parameters, e.g. ``c_index``. For an unlabeled
       single component the shape parameters are ``bkg_<suffix>`` (e.g. ``bkg_index``).
 
+    Default bounds for the shape parameters are available in
+    :attr:`parameter_bounds`, and are used by ``ThreeMLPluginInterface`` to
+    initialize the corresponding nuisance parameters.
+
     Parameters
     ----------
     distribution:
@@ -316,6 +320,21 @@ class FreeNormSpectralBinnedBackground(FreeNormBinnedBackground):
     def parameters(self) -> Dict[str, u.Quantity]:
         return {**self.norms, **self.shape_parameters}
 
+    @property
+    def parameter_bounds(self) -> Dict[str, tuple]:
+        """
+        Suggested (min, max) bounds of the shape parameters, keyed by full
+        parameter name. ``None`` means unbounded on that side.
+        """
+        bounds = {}
+
+        for name, (label, suffix) in self._shape_param_names.items():
+            shape_bounds = self._shapes[label].parameter_bounds
+            if suffix in shape_bounds:
+                bounds[name] = shape_bounds[suffix]
+
+        return bounds
+
     def set_parameters(self, **parameters: u.Quantity) -> None:
         """
         Set any subset of the parameters (norms and/or shape parameters)
@@ -337,17 +356,30 @@ class FreeNormSpectralBinnedBackground(FreeNormBinnedBackground):
 
     def _component_weights(self, label) -> np.ndarray:
         """
-        Normalized weights along the energy axis (sum(D * w) = 1)
+        Normalized weights along the energy axis (sum(D * w) = 1).
+
+        Computed in log space so that extreme parameter values cannot
+        overflow: the weighted template is always renormalized to the
+        same total.
         """
-        w = self._shapes[label].weights(self._energy_edges, **self._shape_params[label])
+        log_w = self._shapes[label].log_weights(self._energy_edges, **self._shape_params[label])
 
-        total = np.dot(w, self._energy_marginals[label])
+        marginal = self._energy_marginals[label]
+        nonzero = marginal > 0
 
-        if not np.isfinite(total) or total <= 0:
-            raise RuntimeError(f"Invalid renormalization of background component {label} "
-                               f"with parameters {self._shape_params[label]}")
+        if not np.all(np.isfinite(log_w[nonzero])):
+            raise ValueError(f"Invalid spectral weights for background component {label} "
+                             f"with parameters {self._shape_params[label]}")
 
-        return w / total
+        # log(sum_k w_k m_k), stable log-sum-exp over bins with content
+        terms = log_w[nonzero] + np.log(marginal[nonzero])
+        log_total = np.max(terms) + np.log(np.sum(np.exp(terms - np.max(terms))))
+
+        # Empty Em bins don't contribute regardless of their weight
+        weights = np.zeros_like(marginal, dtype=float)
+        weights[nonzero] = np.exp(log_w[nonzero] - log_total)
+
+        return weights
 
     def expectation(self, copy: bool = True) -> Histogram:
         """

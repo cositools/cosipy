@@ -27,14 +27,38 @@ def make_template(seed=0):
 
 def test_weights_bin_average():
     shape = PowerLawTilt()
-    for g in [-1.3, 0, 1, 1 + 1e-12, 2.5]:
+    # Same sign convention as 3ML's Powerlaw: E^index
+    for g in [1.3, 0, -1, -1 + 1e-12, -2.5]:
         w = shape.weights(em_edges, index=g)
-        expected = np.array([quad(lambda e: e ** -g, lo, hi)[0] / (hi - lo)
+        expected = np.array([quad(lambda e: e ** g, lo, hi)[0] / (hi - lo)
                              for lo, hi in zip(em_edges[:-1], em_edges[1:])])
         np.testing.assert_allclose(w / w[0], expected / expected[0], rtol=1e-7)
 
     with pytest.raises(ValueError):
         shape.weights(np.array([0., 1., 2.]), index=1)
+
+    # Negative index softens: weights decrease with energy
+    assert np.all(np.diff(shape.weights(em_edges, index=-2)) < 0)
+    assert np.all(np.diff(shape.weights(em_edges, index=2)) > 0)
+
+
+def test_extreme_index_does_not_fail():
+    t = make_template()
+    bkg = FreeNormSpectralBinnedBackground(t, sc_history=sc_history,
+                                           spectral_shapes=PowerLawTilt())
+    bkg.set_parameters(bkg_norm=2 * u.Hz)
+
+    for g in [-1000., -50., 50., 1000.]:
+        bkg.set_parameters(bkg_index=g * u.dimensionless_unscaled)
+        exp = bkg.expectation().contents
+        assert np.all(np.isfinite(exp))
+        np.testing.assert_allclose(np.sum(exp), 2 * livetime)
+
+    # All counts end up in the last (first) Em bin for a very hard (soft) tilt
+    bkg.set_parameters(bkg_index=1000 * u.dimensionless_unscaled)
+    np.testing.assert_allclose(bkg.expectation().contents[-1].sum(), 2 * livetime)
+    bkg.set_parameters(bkg_index=-1000 * u.dimensionless_unscaled)
+    np.testing.assert_allclose(bkg.expectation().contents[0].sum(), 2 * livetime)
 
 
 def test_index_zero_matches_free_norm():
@@ -89,6 +113,21 @@ def test_threeml_nuisance_parameters():
     plugin = ThreeMLPluginInterface('cosi', likelihood=None, response=None, bkg=bkg)
 
     assert set(plugin.nuisance_parameters) == {'cosi_a', 'cosi_a_index'}
+
+    # Default bounds suggested by the shape. Norm stays unbounded as before
+    index_par = plugin.bkg_parameter['a_index']
+    assert (index_par.min_value, index_par.max_value) == (-3, 3)
+    assert plugin.bkg_parameter['a'].min_value is None
+    assert plugin.bkg_parameter['a'].max_value is None
+
+    # Custom bounds
+    bkg2 = FreeNormSpectralBinnedBackground({'a': t}, sc_history=sc_history,
+                                            spectral_shapes={'a': PowerLawTilt(min_index=-1, max_index=0.5)})
+    plugin2 = ThreeMLPluginInterface('cosi', likelihood=None, response=None, bkg=bkg2)
+    assert (plugin2.bkg_parameter['a_index'].min_value, plugin2.bkg_parameter['a_index'].max_value) == (-1, 0.5)
+
+    with pytest.raises(ValueError):
+        PowerLawTilt(index=5)
 
     plugin.bkg_parameter['a_index'].value = 0.8
     plugin._update_bkg_parameters('a_index')
