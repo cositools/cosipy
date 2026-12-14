@@ -157,3 +157,65 @@ def test_point_source_spectral_fit(background=None):
 
     assert np.allclose([cosi.get_log_like()],
                        [TS_ref])
+
+
+def test_point_source_spectral_fit_powerlaw_bkg():
+    """
+    Circular test with a power-law-tilted background: fit the source
+    spectrum together with the background norm and index.
+    """
+
+    from cosipy.background_estimation import FreeNormSpectralBinnedBackground, PowerLawTilt
+
+    fdr = FullDetectorResponse.open(dr_path)
+    psr = fdr.get_point_source_response(coord=source.position.sky_coord,
+                                        scatt_map=sc_orientation.get_scatt_map(fdr.nside * 2,
+                                                                               source.position.sky_coord))
+
+    spectrum.index.value = index
+    spectrum.K.value = K.value
+
+    src_dist = psr.get_expectation(source.spectrum.main.shape)
+    bkg_template = src_dist.copy()
+    bkg_template[:] = np.mean(bkg_template)  # Flat template
+
+    bkg_rate = np.sum(bkg_template) / sc_orientation.cumulative_livetime()
+    true_bkg_index = 0.5
+
+    # Simulate the tilted background with the model itself
+    bkg = FreeNormSpectralBinnedBackground(bkg_template, sc_history=sc_orientation,
+                                           spectral_shapes=PowerLawTilt())
+    bkg.set_parameters(bkg_norm=bkg_rate.to(u.Hz), bkg_index=true_bkg_index * u.dimensionless_unscaled)
+    data = EmCDSBinnedData(src_dist + bkg.expectation())
+
+    bkg.set_parameters(bkg_index=0 * u.dimensionless_unscaled)
+
+    spectrum.index.value = index * 1.1
+    spectrum.K.value = K.value * 1.1
+
+    instrument_response = BinnedInstrumentResponse(fdr, data)
+    psr = BinnedThreeMLPointSourceResponse(data=data,
+                                           instrument_response=instrument_response,
+                                           sc_history=sc_orientation,
+                                           energy_axis=fdr.axes['Ei'],
+                                           polarization_axis=fdr.axes['Pol'] if 'Pol' in fdr.axes.labels else None,
+                                           nside=2 * data.axes['PsiChi'].nside)
+    response = BinnedThreeMLModelFolding(data=data, point_source_response=psr)
+    like_fun = PoissonLikelihood(data, response, bkg)
+
+    cosi = ThreeMLPluginInterface('cosi', like_fun, response, bkg)
+
+    assert set(cosi.nuisance_parameters) == {'cosi_bkg_norm', 'cosi_bkg_index'}
+
+    cosi.bkg_parameter['bkg_norm'] = Parameter("bkg_norm", 1.1 * bkg_rate.to_value(u.Hz), unit=u.Hz,
+                                               min_value=0, max_value=1e6, delta=1e5)
+    cosi.bkg_parameter['bkg_index'] = Parameter("bkg_index", 0., min_value=-3, max_value=3, delta=0.1)
+
+    like = JointLikelihood(Model(source), DataList(cosi), verbose=False)
+    like.fit(quiet=True, compute_covariance=False)
+
+    sp = source.spectrum.main.shape
+
+    assert np.allclose([sp.K.value, sp.index.value,
+                        cosi.bkg_parameter['bkg_norm'].value, cosi.bkg_parameter['bkg_index'].value],
+                       [K.value, index, bkg_rate.value, true_bkg_index], rtol=1e-3)
