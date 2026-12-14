@@ -211,6 +211,15 @@ def test_get_exposure():
     assert np.array_equal(pix, [1])
     assert np.allclose(weights, [10.] * u.s)
 
+def test_get_exposure_earth_occ():
+    ori = SpacecraftHistory.open(test_data.path / "20280301_first_10sec.fits")
+    src = SkyCoord(l=180, b=67.1, unit="deg", frame="galactic")
+    # The source clears the Earth limb six seconds into this ten-second history.
+    for direction in (src, src.transform_to(ori.attitude.frame).cartesian.xyz.value):
+        _, weights = ori.get_exposure(direction, HealpixBase(nside=1), earth_occ=True)
+        assert np.isclose(weights.sum(), 4 * u.s)
+
+
 def test_get_dwell_map():
 
     ori_path = test_data.path / "20280301_first_10sec.fits"

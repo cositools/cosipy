@@ -2,7 +2,35 @@ from cosipy import test_data
 from cosipy import FastTSMap
 from histpy import Histogram
 import numpy as np
+import pytest
 from cosipy.ts_map import FastNormFit as fnf
+
+
+@pytest.mark.parametrize("allow_negative", [False, True])
+@pytest.mark.parametrize("data,bkg,expected_error", [
+    ([10.], [10.], np.sqrt(10.)),
+    ([4., 12.], [8., 8.], 2.),
+])
+def test_zero_score(data, bkg, expected_error, allow_negative):
+    data = np.array(data)
+    bkg = np.array(bkg)
+    response = np.ones_like(data)
+    fit = fnf(max_iter=1, allow_negative=allow_negative)
+
+    ts, norm, error, failed, iterations = fit.solve(data, bkg, response, response.sum())
+
+    assert (ts, norm, failed, iterations) == (0, 0, False, 0)
+    assert error == pytest.approx(expected_error)
+
+
+def test_flat_response():
+    data = np.array([10.])
+    response = np.zeros_like(data)
+    ts, norm, error, failed, iterations = fnf().solve(data, data, response, response.sum())
+
+    assert (ts, failed, iterations) == (0, True, 0)
+    assert np.isnan(norm)
+    assert np.isnan(error)
 
 
 def test_solve():

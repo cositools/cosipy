@@ -1185,11 +1185,14 @@ class SpacecraftHistory:
 
         """
 
+        # Visibility needs the source frame to transform the direction to GCRS.
+        if earth_occ and not isinstance(source, SkyCoord):
+            source = SkyCoord(*source, representation_type="cartesian", frame=self._attitude.frame)
+        duration = self.get_source_visibility(source if earth_occ else None)
+
         if isinstance(source, SkyCoord):
             source = source.transform_to(self._attitude.frame)
             source = source.cartesian.xyz.value
-
-        duration = self.get_source_visibility(source if earth_occ else None)
 
         # Get source path
         phi, theta = self._get_target_in_sc_frame(source)
