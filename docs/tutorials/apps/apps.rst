@@ -15,6 +15,8 @@ cosi-threemlfit: to fit a source at l,b with a given threeml spectral model and 
 
 cosi_tsdetect: to perform Test Statistic (TS) map fitting, with optional time-windowing (tstart-tstop) and multiresolution mode. It outputs to stdout the maximum TS value, its Galactic coordinates, and the pixel linear size of the TS/MOC map. It saves a plot of the raw TS values.
 
+cosi-lightcurve: to perform point-source light curves using either the counts contained in spatial mask computed from the PSR (method "counts_in_mask") or  time-resolved spectral fit (method: "flux_lightcurve")
+
 For all the applications, the option --h or --help prints an help file that describes the function, the inputs, the outputs and the command line options available:
 
 cosi-threemlfit --help
@@ -23,7 +25,9 @@ A practical example
 ~~~~~~~~~~~~
 We provide an example of usage of the command line applications in the file run_tutorial.sh.
 
-We also provide an example of an end-to-end pipeline for a point-like source in the file run_pipeline_zero.sh.
+We also provide an example of an end-to-end pipeline for a point-like source in the file run_pipeline_zero.sh (in local coordinates)
+
+or run_pipeline_zero_galcoo.sh (in galactic coordinates).
 
 It is also possible to run the applications from a python script: this is shown in the file run_tutorial.py.
 
@@ -41,7 +45,7 @@ Hence, it bins and cut in time the grb+bk data file thus preparing the dataset f
 
 Finally, it fits the binned grb+bk data in the whole time window, in the first ten seconds and in the last twenty seconds.
 
-The run_pipeline_zero.sh showcases an example of an end-to-end pipeline for the same GRB, using the following steps.
+The run_pipeline_zero_*.sh showcase an example of an end-to-end pipeline for the same GRB, using the following steps.
 
 First, it bins the background file, which is needed as a model in the next steps.
 
@@ -49,11 +53,17 @@ It injects the known tstart and tstop of the GRB in cosi-bindata to perform the 
 
 It uses cosi-tsdetect to get the position of the GRB and the size of the pixels used in the TS map.
 
+It computes light-curves using the determined position and the method "counts_in_mask". It demonstrate the three time binning options available
+
+in cosi-lightcurve i.e. "native" (keep time edges as they are), "equal_size" (nbins with equal size), or "min_sn" (adaptive binning to meet a minimum signal-to-noise).
+
 It injects the estimated position in cosi-threemlfit, to perform two spectral fits, respectively using a powerlaw model and a Band model.
 
-In the spectral fits, the position of the source is set to to the coordinates obatined in the TS map step and left free to vary in range given by 3xlinear size of the pixels of the TS map computation.
+In the spectral fits, the position of the source is set to to the coordinates obtained in the TS map step and left free to vary in range given by 3xlinear size of the pixels of the TS map computation.
 
-This improves the localizatin and helps the fit converging.
+This improves the localization and helps the fit converging.
+
+Finally, it computes a flux lightcurve using the determined spectral parameters and the method "flux_lightcurve" of cosi-lughtcurve.
 
 
 The .yaml parameter file
@@ -83,7 +93,7 @@ Threeml has a built-in option to export a particular model to the .yaml format. 
 How to call the applications from the command line
 ~~~~~~~~~~~~
 
-All these options are demonstrated in the tutorial.
+All these options are demonstrated in the tutorials.
 
 A .yaml parameters file is the minimum requirement to call an application e.g.:
 

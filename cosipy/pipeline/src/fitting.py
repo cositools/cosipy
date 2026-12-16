@@ -8,7 +8,6 @@ from cosipy.response import BinnedThreeMLModelFolding, BinnedInstrumentResponse,
 from cosipy.data_io import EmCDSBinnedData
 from threeML import *
 from threeML import JointLikelihood, DataList, XYLike
-from astromodels import Constant
 from astromodels import Parameter
 from astropy import units as u
 from mhealpy import HealpixMap
@@ -79,20 +78,21 @@ def get_fit_results(sou, bk, resp_path, ori_sou, ori_bk, model):
     cosi.set_model(model)
     plugins = DataList(cosi)
     like = JointLikelihood(model, plugins, verbose=False)
-    results = like.results
     try: #FRANCESCO
         like.fit()
     except Exception as e:
         print(f'FIT CRASHED. Error: {e}')
-        return None, None
+        return None, None, None, None
     else:
         print('CONVERGED')
         results = like.results
-        expectation = response.expectation()
+        expectation_sou = response.expectation()
         expectation_bkg = bkg.expectation()
-        tot_exp_counts = expectation.project('Em').to_dense(copy=False).contents + (
+        tot_exp_counts = expectation_sou.project('Em').to_dense(copy=False).contents + (
         expectation_bkg.project('Em').to_dense(copy=False).contents)
-        return results,tot_exp_counts
+        sou_cts=np.sum(expectation_sou.to_dense(copy=False).contents)
+        bkg_cts=np.sum(expectation_bkg.to_dense(copy=False).contents)
+        return results,tot_exp_counts, sou_cts,bkg_cts
 
 
 def get_fit_par(results):
