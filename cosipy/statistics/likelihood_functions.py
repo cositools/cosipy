@@ -132,3 +132,34 @@ class PoissonLikelihood(BinnedLikelihoodInterface):
         log_like = np.nansum(data * np.log(expectation) - expectation)
 
         return log_like
+
+    def get_deviance_residuals(self) -> np.ndarray:
+        """
+        Signed Poisson deviance residuals, one per bin (flattened):
+
+            r = sign(d - m) * sqrt(2 * [d ln(d/m) - (d - m)]),   0 ln 0 = 0
+
+        sum(r**2) = -2 * get_log_like() + constant (independent of the
+        parameters), so minimizing it is the same as maximizing the
+        likelihood. Used by least-squares minimizers (e.g. 3ML LEAST_SQUARES).
+        """
+
+        expectation = self._response.expectation(copy = self.has_bkg)
+
+        if self.has_bkg:
+            expectation += self._bkg.expectation(copy = False)
+
+        m = expectation.contents
+        d = self._data.data.contents
+
+        m = np.asarray(m.todense() if hasattr(m, 'todense') else m, dtype = float).ravel()
+        d = np.asarray(d.todense() if hasattr(d, 'todense') else d, dtype = float).ravel()
+
+        with np.errstate(divide = 'ignore', invalid = 'ignore'):
+            dev = 2 * (np.where(d > 0, d * np.log(d / m), 0.) - (d - m))
+
+        # Bins with m = 0 and d = 0 are skipped by get_log_like (nansum); they
+        # contribute nothing here either
+        dev = np.where((m == 0) & (d == 0), 0., dev)
+
+        return np.sign(d - m) * np.sqrt(np.clip(dev, 0, None))
