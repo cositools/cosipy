@@ -3,10 +3,10 @@ import pytest
 
 import astropy.units as u
 from astropy.coordinates import Angle, SkyCoord
+from astropy.table import Table
 from astropy.time import Time
 from scoords import SpacecraftFrame
 
-from cosipy.data_io.UnBinnedData import UnBinnedData
 from cosipy.data_io.EmCDSUnbinnedData import (
     TimeTagEmCDSEventInSCFrame,
     TimeTagEmCDSDistanceEventInSCFrame,
@@ -121,21 +121,7 @@ def test_time_tag_emcds_distance_event_data_selection():
     assert np.array_equal(np.asarray(filtered.ids), event_id[expected_mask])
 
 
-class _FakeFitsFiles:
-    """
-    Small helper that stubs out UnBinnedData.get_dict_from_fits so the
-    *FromDC3Fits classes can be tested without a real fits file on disk.
-    """
-
-    def __init__(self, monkeypatch, files_data):
-        self._files_data = files_data
-        monkeypatch.setattr(UnBinnedData, "get_dict_from_fits", self._get_dict_from_fits)
-
-    def _get_dict_from_fits(self, _self_or_none, input_fits):
-        return self._files_data[input_fits]
-
-
-def test_from_dc3_fits_with_and_without_distance(tmp_path, monkeypatch):
+def test_from_dc3_fits_with_and_without_distance(tmp_path):
     file1 = tmp_path / "f1.fits"
     file2 = tmp_path / "f2.fits"
 
@@ -158,7 +144,8 @@ def test_from_dc3_fits_with_and_without_distance(tmp_path, monkeypatch):
         },
     }
 
-    _FakeFitsFiles(monkeypatch, files_data)
+    for path, data in files_data.items():
+        Table(data).write(path)
 
     # Distance-aware loader: events should come back time-sorted (10,20,30)
     # and concatenated across both files, carrying the Distance column.
@@ -175,7 +162,8 @@ def test_from_dc3_fits_with_and_without_distance(tmp_path, monkeypatch):
         for path, file_data in files_data.items()
     }
 
-    _FakeFitsFiles(monkeypatch, files_data_no_distance)
+    for path, data in files_data_no_distance.items():
+        Table(data).write(path, overwrite=True)
 
     data_no_distance = TimeTagEmCDSEventDataInSCFrameFromDC3Fits([file1, file2])
 

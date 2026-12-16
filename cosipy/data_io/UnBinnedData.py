@@ -1,8 +1,9 @@
 import sys
-import gc
 import time
 import subprocess
 import gzip
+from pathlib import Path
+import warnings
 
 from tqdm import tqdm
 
@@ -22,6 +23,7 @@ from scoords import Attitude, SpacecraftFrame
 import cosipy
 from cosipy.spacecraftfile import SpacecraftHistory
 from cosipy.data_io import DataIO
+from cosipy.util._fits import mission_time
 
 import logging
 logger = logging.getLogger(__name__)
@@ -578,20 +580,24 @@ class UnBinnedData(DataIO):
             Name of output file. Only include prefix (not file type).
         """
 
-        # Units for new DC4 structure of the data
-        units = (u.keV, u.s,   u.rad, u.rad,
-                 u.rad, u.rad, u.rad, u.rad,
-                 u.cm,  u.deg, u.deg,
-                 u.dimensionless_unscaled)
-
-        # Old UnBinned data structure did not have the last field
-        # (CO_seq); this special case should be removed for DC4.
-        units = units[:len(self.cosi_dataset.keys())]
+        units = {
+            'Energies': u.keV,
+            'TimeTags': u.s,
+            'Xpointings (glon,glat)': u.rad,
+            'Ypointings (glon,glat)': u.rad,
+            'Zpointings (glon,glat)': u.rad,
+            'Phi': u.rad,
+            'Chi local': u.rad,
+            'Psi local': u.rad,
+            'Distance': u.cm,
+            'Chi galactic': u.deg,
+            'Psi galactic': u.deg,
+        }
 
         if self.unbinned_output == 'fits':
             # For fits output
             table = Table(self.cosi_dataset,
-                          units=units,
+                          units=[units.get(key) for key in self.cosi_dataset],
                           meta={'version':cosipy.__version__})
             table.write(f"{output_name}.fits.gz", overwrite=True)
         elif self.unbinned_output == 'hdf5':
@@ -600,74 +606,78 @@ class UnBinnedData(DataIO):
                 for each in self.cosi_dataset.keys():
                     hf.create_dataset(each, data=self.cosi_dataset[each], compression='gzip')
 
-    def get_dict_from_fits(self, input_fits):
+    @classmethod
+    def open(cls, filename):
+        """Read unbinned events into the cosipy column dictionary.
 
-        """Constructs dictionary from input fits file.
-
-        Parameters
-        ----------
-        input_fits : str
-            Name of input fits file.
-
-        Returns
-        -------
-        dict
-            Dictionary constructed from input fits file.
+        Accepts COSI HEASARC GCT L2 FITS and the legacy cosipy FITS and HDF5
+        formats. TimeTags are Unix seconds. Psi local is colatitude in radians,
+        while Psi galactic is latitude in degrees. L2 files provide event IDs
+        and do not contain the per-event spacecraft pointings in legacy files.
         """
+        filename = Path(filename)
+        if h5py.is_hdf5(filename):
+            return cls._open_hdf5(filename)
+        return cls._open_fits(filename)
 
-        with fits.open(input_fits,memmap=True) as hdu:
-            cols = hdu[1].columns.names
-            data = hdu[1].data
+    @classmethod
+    def _open_fits(cls, filename):
+        with fits.open(filename, memmap=True) as hdus:
+            if 'GCT_L2' in hdus:
+                return cls._open_heasarc(hdus['GCT_L2'])
+            if len(hdus) > 1 and isinstance(hdus[1], fits.BinTableHDU):
+                return cls._open_legacy_fits(hdus[1])
+            raise ValueError(f"No unbinned event table found in {filename}")
 
-            this_dict = {}
-            for key in cols:
-                this_dict[key] = data[key]
+    @staticmethod
+    def _open_heasarc(events):
+        data = events.data
 
-        return this_dict
+        def column(name, unit):
+            return u.Quantity(data[name], events.columns[name].unit).to_value(unit)
+
+        local_latitude = column('PSI_SC', u.rad)
+        return {
+            'Energies': column('TOTAL_ENERGY', u.keV),
+            'TimeTags': mission_time(data['TIME'], events.header).unix,
+            'Phi': column('PHI', u.rad),
+            'Chi local': column('CHI_SC', u.rad),
+            'Psi local': np.pi / 2 - local_latitude.astype(float),
+            'Distance': column('FIRST_DISTANCE', u.cm),
+            'Chi galactic': column('CHI_GAL', u.deg),
+            'Psi galactic': column('PSI_GAL', u.deg),
+            'Compton Seq': np.array(data['NUMHIT']),
+            'EventID': np.array(data['EVENTID']),
+        }
+
+    @staticmethod
+    def _open_legacy_fits(events):
+        warnings.warn(
+            "The legacy cosipy unbinned FITS format is deprecated. Use HEASARC GCT L2 FITS.",
+            DeprecationWarning, stacklevel=4,
+        )
+        return {name: events.data[name] for name in events.columns.names}
+
+    @staticmethod
+    def _open_hdf5(filename):
+        warnings.warn(
+            "The legacy cosipy unbinned HDF5 format is deprecated. Use HEASARC GCT L2 FITS.",
+            DeprecationWarning, stacklevel=3,
+        )
+        with h5py.File(filename, "r") as source:
+            return {name: np.array(source[name]) for name in source}
+
+    def get_dict_from_fits(self, input_fits):
+        """Read a FITS event file into the cosipy column dictionary."""
+        return UnBinnedData._open_fits(input_fits)
 
     def get_dict_from_hdf5(self, input_hdf5):
-
-        """Constructs dictionary from input hdf5 file
-
-        Parameters
-        ----------
-        input_hdf5 : str
-            Name of input hdf5 file.
-
-        Returns
-        -------
-        dict
-            Dictionary constructed from input hdf5 file.
-        """
-
-        with h5py.File(input_hdf5,"r") as hf:
-            this_dict = {}
-            for each in hf.keys():
-                this_dict[each] = np.array(hf[each])
-
-        return this_dict
+        """Read a legacy HDF5 event file into the cosipy column dictionary."""
+        return UnBinnedData._open_hdf5(input_hdf5)
 
     def get_dict(self, input_file):
-
-        """Constructs dictionary from input file.
-
-        Parameters
-        ----------
-        input_file : str
-            Name of input file.
-
-        Returns
-        -------
-        dict
-            Dictionary constructed from input file.
-        """
-
-        if self.unbinned_output == 'fits':
-            this_dict = self.get_dict_from_fits(input_file)
-        elif self.unbinned_output == 'hdf5':
-            this_dict = self.get_dict_from_hdf5(input_file)
-
-        return this_dict
+        """Read an unbinned event file. See :meth:`open`."""
+        return self.open(input_file)
 
     def select_data_time(self, output_name=None, unbinned_data=None):
 
@@ -790,32 +800,25 @@ class UnBinnedData(DataIO):
         Parameters
         ----------
         input_files : list
-            List of file names to combine.
+            Event files to combine. Only columns present in every file are retained.
         output_name : str, optional
             Prefix of output file.
         """
 
-        self.cosi_dataset = {}
+        combined = None
+        for filename in input_files:
+            logger.info("Adding %s...", filename)
+            data = self.open(filename)
+            if combined is None:
+                combined = {name: [values] for name, values in data.items()}
+            else:
+                # L2 and older files have different optional columns.
+                combined = {name: chunks + [data[name]] for name, chunks in combined.items()
+                            if name in data}
 
-        counter = 0
-        for each in input_files:
-
-            logger.info(f"adding {each}...")
-
-            # Read dict from hdf5 or fits
-            this_dict = self.get_dict(each)
-
-            # Combine dictionaries
-            for key in this_dict:
-                if counter == 0:
-                    self.cosi_dataset[key] = this_dict[key]
-                else: # counter > 0
-                    self.cosi_dataset[key] = np.concatenate((self.cosi_dataset[key], this_dict[key]))
-
-            counter =+ 1
-
-            del this_dict
-            gc.collect()
+        self.cosi_dataset = {
+            name: np.concatenate(chunks) for name, chunks in (combined or {}).items()
+        }
 
         # Write unbinned data to file (either fits or hdf5):
         if output_name is not None:
