@@ -418,7 +418,13 @@ tutorials:
           checksum: 1d73e7b9e46e51215738075e91a52632
         COSI-SMEX/DC4/Data/Backgrounds/AlbedoPhotons_WithDetCstunbinned_data_filtered_with_SAAcut.fits.gz:
           checksum: bbeb2bd8f5b025d77fa96f76834be4a2
-
+    
+    arm_cut:
+      notebook: event_selection/arm_cut.ipynb
+      wasabi_files:
+        COSI-SMEX/DC3/Data/Sources/GRB_bn090424592_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: 08c1f1202d78df40a4aed3b785d273e0
+        
     lightcurves:
       notebook:
         - light_curves/speclc_grbdc3_prep.ipynb
