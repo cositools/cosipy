@@ -110,10 +110,16 @@ In particular, we have seen this error under the following conditions::
 The current workaround to solve this is to install both ``healpy`` and ``pytorch``
 from conda before installing cosipy (so they don't get installed by ``pip``)::
 
-    conda create -n <cosipy_env_name> python=3.12 pip healpy pytorch
+    conda create -n <cosipy_env_name> python=3.12 pip healpy "pytorch<2.15"
 
 The conda installation makes sure that the OpenMP libraries are
 compatible an work with an M chip.
+
+The ``pytorch<2.15`` pin is needed because ``sphericart-torch``, one of the
+``[ml]`` dependencies, currently requires ``torch<2.15``. With a newer
+``pytorch`` from conda, ``pip`` would replace it with its own ``torch``
+package when installing cosipy, bringing back the OpenMP conflict. The pin
+can be removed once ``sphericart-torch`` supports ``torch`` 2.15.
 
 Note also that ``pytest`` imports all tests during the initial collection step.
 This means that, unless healpy and pytorch are installed through conda, running

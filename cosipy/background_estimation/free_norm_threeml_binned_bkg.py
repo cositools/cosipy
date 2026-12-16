@@ -27,8 +27,10 @@ from cosipy.interfaces.data_interface import TimeTagEmCDSEventDataInSCFrameInter
 from cosipy.interfaces.event import TimeTagEmCDSEventInSCFrameInterface
 from cosipy.util.iterables import itertools_batched
 
+from .spectral_shapes import BackgroundSpectralShape
 
-__all__ = ["FreeNormBinnedBackground"]
+
+__all__ = ["FreeNormBinnedBackground", "FreeNormSpectralBinnedBackground"]
 
 
 class FreeNormBackground(BackgroundInterface):
@@ -205,6 +207,207 @@ class FreeNormBinnedBackground(FreeNormBackground, BinnedBackgroundInterface):
             return self._expectation.copy()
         else:
             return self._expectation
+
+
+class FreeNormSpectralBinnedBackground(FreeNormBinnedBackground):
+    """
+    Binned background with a free normalization per component plus, for
+    the selected components, a spectral modulation along the measured
+    energy axis (e.g. a power-law tilt, see
+    :class:`~cosipy.background_estimation.spectral_shapes.PowerLawTilt`).
+
+    For a component with label ``c``, shape weights ``w_c(Em)`` and
+    normalized template ``D_c`` (sum = 1)::
+
+        expectation_c = norm_c * livetime * D_c * w_c(Em) / sum(D_c * w_c(Em))
+
+    i.e. the template is reweighted and then renormalized, so ``norm_c``
+    keeps its meaning: the total rate (Hz) of the component.
+
+    Parameters exposed (e.g. as 3ML nuisance parameters through
+    ``ThreeMLPluginInterface``):
+
+    - ``c``: the normalization (Hz), as in :class:`FreeNormBinnedBackground`
+    - ``c_<suffix>``: the shape parameters, e.g. ``c_index``. For an unlabeled
+      single component the shape parameters are ``bkg_<suffix>`` (e.g. ``bkg_index``).
+
+    Default bounds for the shape parameters are available in
+    :attr:`parameter_bounds`, and are used by ``ThreeMLPluginInterface`` to
+    initialize the corresponding nuisance parameters.
+
+    Parameters
+    ----------
+    distribution:
+        Single template or dictionary of labeled templates
+    sc_history:
+        Spacecraft history, used for the livetime
+    spectral_shapes:
+        For a single (unlabeled) component, a single shape. For multiple
+        components, a dictionary {label: shape}. Components without a shape
+        only have a free normalization.
+    copy:
+        Copy the input templates
+    energy_axis:
+        Label of the measured energy axis
+    """
+
+    def __init__(self,
+                 distribution: Union[Histogram, Dict[str, Histogram]],
+                 sc_history: SpacecraftHistory,
+                 spectral_shapes: Union[BackgroundSpectralShape, Dict[str, BackgroundSpectralShape], None] = None,
+                 copy=True,
+                 energy_axis: str = 'Em'):
+
+        super().__init__(distribution, sc_history, copy=copy)
+
+        if spectral_shapes is None:
+            spectral_shapes = {}
+        elif isinstance(spectral_shapes, BackgroundSpectralShape):
+            if not self._single_component:
+                raise TypeError("This is a multi-component background. "
+                                "Provide the spectral shapes in a dictionary {label: shape}")
+            spectral_shapes = {self._default_label: spectral_shapes}
+
+        for label, shape in spectral_shapes.items():
+            if label not in self.labels:
+                raise ValueError(f"Spectral shape label {label} not in {self.labels}")
+            if not isinstance(shape, BackgroundSpectralShape):
+                raise TypeError(f"Spectral shape for {label} must be a BackgroundSpectralShape")
+
+        self._shapes = dict(spectral_shapes)
+
+        if self._shapes:
+            if energy_axis not in self.axes.labels:
+                raise ValueError(f"Background axes {tuple(self.axes.labels)} have no '{energy_axis}' axis")
+
+            self._energy_axis = energy_axis
+
+            edges = self.axes[energy_axis].edges
+            self._energy_edges = edges.value if isinstance(edges, u.Quantity) else np.asarray(edges)
+
+        # Current bare shape parameter values {label: {suffix: float}}
+        # and the mapping full name -> (label, suffix)
+        self._shape_params = {}
+        self._shape_param_names = {}
+
+        for label, shape in self._shapes.items():
+            self._shape_params[label] = {}
+
+            prefix = 'bkg' if self._single_component else label
+
+            for suffix, value in shape.default_parameters.items():
+                name = f"{prefix}_{suffix}"
+
+                if name in self.labels or name in self._shape_param_names:
+                    raise ValueError(f"Parameter name collision: {name}")
+
+                self._shape_param_names[name] = (label, suffix)
+                self._shape_params[label][suffix] = u.Quantity(value).to_value(u.dimensionless_unscaled)
+
+        # Energy marginal of each modulated (normalized) template, used
+        # to renormalize after reweighting
+        self._energy_marginals = {label: np.asarray(self._distributions[label].project(self._energy_axis).contents)
+                                  for label in self._shapes}
+
+        self._last_parameter_values = None
+
+    @property
+    def shape_parameters(self) -> Dict[str, u.Quantity]:
+        return {name: u.Quantity(self._shape_params[label][suffix], u.dimensionless_unscaled)
+                for name, (label, suffix) in self._shape_param_names.items()}
+
+    @property
+    def parameters(self) -> Dict[str, u.Quantity]:
+        return {**self.norms, **self.shape_parameters}
+
+    @property
+    def parameter_bounds(self) -> Dict[str, tuple]:
+        """
+        Suggested (min, max) bounds of the shape parameters, keyed by full
+        parameter name. ``None`` means unbounded on that side.
+        """
+        bounds = {}
+
+        for name, (label, suffix) in self._shape_param_names.items():
+            shape_bounds = self._shapes[label].parameter_bounds
+            if suffix in shape_bounds:
+                bounds[name] = shape_bounds[suffix]
+
+        return bounds
+
+    def set_parameters(self, **parameters: u.Quantity) -> None:
+        """
+        Set any subset of the parameters (norms and/or shape parameters)
+        """
+
+        norms = {}
+
+        for name, value in parameters.items():
+            if name in self._shape_param_names:
+                label, suffix = self._shape_param_names[name]
+                self._shape_params[label][suffix] = u.Quantity(value).to_value(u.dimensionless_unscaled)
+            elif name in self.labels:
+                norms[name] = value
+            else:
+                raise ValueError(f"Unknown background parameter {name}. Available: {tuple(self.parameters)}")
+
+        if norms:
+            self.set_norm(norms)
+
+    def _component_weights(self, label) -> np.ndarray:
+        """
+        Normalized weights along the energy axis (sum(D * w) = 1).
+
+        Computed in log space so that extreme parameter values cannot
+        overflow: the weighted template is always renormalized to the
+        same total.
+        """
+        log_w = self._shapes[label].log_weights(self._energy_edges, **self._shape_params[label])
+
+        marginal = self._energy_marginals[label]
+        nonzero = marginal > 0
+
+        if not np.all(np.isfinite(log_w[nonzero])):
+            raise ValueError(f"Invalid spectral weights for background component {label} "
+                             f"with parameters {self._shape_params[label]}")
+
+        # log(sum_k w_k m_k), stable log-sum-exp over bins with content
+        terms = log_w[nonzero] + np.log(marginal[nonzero])
+        log_total = np.max(terms) + np.log(np.sum(np.exp(terms - np.max(terms))))
+
+        # Empty Em bins don't contribute regardless of their weight
+        weights = np.zeros_like(marginal, dtype=float)
+        weights[nonzero] = np.exp(log_w[nonzero] - log_total)
+
+        return weights
+
+    def expectation(self, copy: bool = True) -> Histogram:
+        """
+        See :meth:`FreeNormBinnedBackground.expectation`
+        """
+
+        parameters = self.parameters
+
+        if self._expectation is None:
+            self._expectation = Histogram(self.axes)
+        elif parameters == self._last_parameter_values:
+            return self._expectation.copy() if copy else self._expectation
+        else:
+            self._expectation.clear()
+
+        for label, bkg in self._distributions.items():
+
+            norm = self._norms[self.labels.index(label)] * self._livetime
+
+            if label in self._shapes:
+                weights = self._component_weights(label) * norm
+                self._expectation += bkg * self.axes.expand_dims(weights, self._energy_axis)
+            else:
+                self._expectation += bkg * norm
+
+        self._last_parameter_values = parameters
+
+        return self._expectation.copy() if copy else self._expectation
 
 
 class FreeNormBackgroundInterpolatedDensityTimeTagEmCDS(FreeNormBackground, BackgroundDensityInterface):

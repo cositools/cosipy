@@ -160,8 +160,8 @@ tutorials:
       wasabi_files:
         COSI-SMEX/DC4/Data/Responses/ResponseContinuum.o3.e100_10000.b10log.s10396905069491.m2284.filtered.nonsparse.binnedimaging.imagingresponse.h5:
           checksum: 7121f094be50e7bfe9b31e53015b0e85
-        COSI-SMEX/DC3/Data/Orientation/20280301_3_month_with_orbital_info.fits:
-          checksum: 5e69bc1d55fab9390f90635690f62896
+        COSI-SMEX/DC4/Data/Orientation/DC4_final_530km_3_month_with_slew_15sbins_GalacticEarth_SAA.fits:
+          checksum: ca94ff1d7a73c1f41479aaf598807673
         COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/crab_standard_3months_binned_data_filtered_with_SAAcut.fits.gz.hdf5:
           checksum: 405862396dea2be79d7892d6d5bb50d8
         COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/PrimaryProtons_WithDetCstbinned_data_filtered_with_SAAcut.hdf5:
@@ -410,6 +410,14 @@ tutorials:
           checksum: 73c8b23e43684da3b35c25499254202b
         COSI-SMEX/DC4/Data/Orientation/DC4_final_530km_3_month_with_slew_15sbins_GalacticEarth_SAA.fits:
           checksum: ca94ff1d7a73c1f41479aaf598807673
+
+    fov_cut:
+      notebook: event_selection/fov_cut.ipynb
+      wasabi_files:
+        COSI-SMEX/DC3/Data/Sources/crab_standard_3months_unbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: 1d73e7b9e46e51215738075e91a52632
+        COSI-SMEX/DC4/Data/Backgrounds/AlbedoPhotons_WithDetCstunbinned_data_filtered_with_SAAcut.fits.gz:
+          checksum: bbeb2bd8f5b025d77fa96f76834be4a2
 
     lightcurves:
       notebook:

@@ -1,5 +1,7 @@
 from typing import Dict, Optional
 
+from astropy import units as u
+
 from cosipy.interfaces import ThreeMLModelFoldingInterface, BackgroundInterface
 from cosipy.interfaces.likelihood_interface import LikelihoodInterface
 from threeML import PluginPrototype, Parameter
@@ -45,7 +47,19 @@ class ThreeMLPluginInterface(PluginPrototype):
             # 2. Translation to bkg bare parameters. 3ML "Parameter"
             # keeps track of a few more things than a "bare"
             # (Quantity) parameter.
-            self._threeml_bkg_parameters = {self._add_prefix_name(label): Parameter(label, param.value, unit=param.unit) for label, param in self._bkg.parameters.items()}
+            # 3. Use the default (min, max) bounds suggested by the bkg
+            # model, if any. Users can still replace the parameters.
+            bounds = getattr(self._bkg, 'parameter_bounds', {})
+
+            self._threeml_bkg_parameters = {}
+
+            for label, param in self._bkg.parameters.items():
+                min_value, max_value = bounds.get(label, (None, None))
+
+                self._threeml_bkg_parameters[self._add_prefix_name(label)] = \
+                    Parameter(label, param.value, unit=param.unit,
+                              min_value=None if min_value is None else u.Quantity(min_value, param.unit).value,
+                              max_value=None if max_value is None else u.Quantity(max_value, param.unit).value)
 
         # Allows idiom plugin.bkg_parameters["bkg_param_name"] to get
         # 3ML parameter
