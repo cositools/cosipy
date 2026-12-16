@@ -18,6 +18,8 @@ Other examples
 
    Pointing cut event selection <event_selection/pointing_cut.ipynb>
 
+   ARM cut event selection <event_selection/arm_cut.ipynb>
+
    Extended source injector <source_injector/Extended_source_injector.ipynb>
 
    Polarization (maximum likelihood method) <polarization/maximum_likelihood_method.ipynb>
