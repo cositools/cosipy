@@ -389,11 +389,9 @@ def create_response_fits(counts, hdr, axes, filename='response.fits', overwrite=
     hdu.header['DATE'] = (Time.now().fits, 'File creation date')
     
     # 3. Write to file
-    # overwrite=True allows you to re-run the cell without manual deletion
-    
     hdul = fits.HDUList([primary_hdu, hdu])
-    
-    hdul.writeto(filename, overwrite=True)
+
+    hdul.writeto(filename, overwrite=overwrite)
     
     print(f"Successfully created {filename}")
     print(f'Time = {Time.now()}')
