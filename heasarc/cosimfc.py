@@ -409,9 +409,9 @@ def convert_hdr2fits(hdr):
         pass
         
     # Israel requests NORM keyword of form NORM    = 'Linear  10 10000'
-    n0 = hdr['norm_params'][0]
-    n1 = hdr['norm_params'][1]
-    hdr['NORM'] = f"{hdr['norm']} {n0} {n1}"
+    # the number of parameters depends on the normalization type (e.g. Mono has 0 or 1)
+    norm_params = ' '.join(str(p) for p in hdr['norm_params'])
+    hdr['NORM'] = (f"{hdr['norm']} {norm_params}".strip(), 'Spectral normalization type and parameters')
 
     # Israel suggested more descriptive names
     hdr['DRMTYPE'] = hdr['headers']['NM']
