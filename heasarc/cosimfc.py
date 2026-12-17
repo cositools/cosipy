@@ -317,9 +317,9 @@ def create_response_fits(counts, hdr, axes, filename='response.fits', overwrite=
     
     # HEALPix specific parameters
     primary_hdu.header['PIXTYPE'] = 'HEALPIX'
-    primary_hdu.header['ORDERING'] = ('RING','HEALPix ordering scheme')      # or 'NESTED'
-    primary_hdu.header['NSIDE'] = 8              # From your notebook: nulam.nside = 8
-    primary_hdu.header['NPIX'] = axes[0].nside   # 12 * NSIDE**2
+    primary_hdu.header['ORDERING'] = (axes[0].scheme,'HEALPix ordering scheme')
+    primary_hdu.header['NSIDE'] = axes[0].nside
+    primary_hdu.header['NPIX'] = axes[0].npix   # 12 * NSIDE**2
     # Reference coordinates (usually 0,0 for spacecraft center)
     #  need to check wcs keywords for the healpix map (CRVALS, CRPIX , CTYPE etc)
     # primary_hdu.header['CRVAL5'] = 0.0
@@ -363,7 +363,7 @@ def create_response_fits(counts, hdr, axes, filename='response.fits', overwrite=
     # 4. Add custom keywords for HEALPIX info
     hdu.header['HEAL_S'] = 'SPACECRAFT'
     hdu.header['HEAL_C'] = 'CELESTIAL'
-    hdu.header['NSIDE'] = 8 
+    hdu.header['NSIDE'] = axes[0].nside
 
     hdu.header['EXTNAME'] = ('EDGES', 'bin edges for the primary array')
     hdu.header['TELESCOP'] = ('COSI', 'Observatory Name')
