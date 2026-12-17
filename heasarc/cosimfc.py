@@ -111,9 +111,9 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
         #primary_hdu.header['CSYS5'] = 'ALTAZ'
         # HEALPix specific parameters
         primary_hdu.header['PIXTYPE'] = 'HEALPIX'
-        primary_hdu.header['ORDERING'] = ('RING','HEALPix ordering scheme')      # or 'NESTED'
         nside = rh5._axes[0].nside
-        primary_hdu.header['NSIDE'] = nside             # From your notebook: nulam.nside = 8
+        primary_hdu.header['ORDERING'] = (rh5._axes[0].scheme,'HEALPix ordering scheme')
+        primary_hdu.header['NSIDE'] = nside
         primary_hdu.header['NPIX'] = 12*nside**2  # 12 * NSIDE**2
         primary_hdu.header['DATE'] = (Time.now().fits, 'File creation date')        # Write header and data
         primary_hdu.writeto(fits_path, overwrite=overwrite)
