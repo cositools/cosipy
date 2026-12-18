@@ -32,6 +32,11 @@ logger = logging.getLogger(__name__)
 class UnBinnedData(DataIO):
     """Handles unbinned data."""
 
+    _pointing_columns = frozenset(
+        name for axis in "XYZ"
+        for name in (f"{axis}pointings", f"{axis}pointings (glon,glat)")
+    )
+
     def read_tra(self, input_name=None, output_name=None,
                  run_test=False, use_ori=False,
                  sc_orientation = None,
@@ -85,9 +90,6 @@ class UnBinnedData(DataIO):
         cosi_dataset = {
             'Energies'   : 1D np.ndarray [float] (keV)
             'TimeTags'   : 1D np.ndarray [float] (UNIX sec)
-            'Xpointings' : 2D np.ndarray [float] N x 2 (lon/lat radians)
-            'Ypointings' : 2D np.ndarray [float] N x 2 (lon/lat radians)
-            'Zpointings' : 2D np.ndarray [float] N x 2 (lon/lat radians)
             'Phi'        : 1D np.ndarray [float] (radians)
             'Chi local'  : 1D np.ndarray [float] (radians)
             'Psi local'  : 1D np.ndarray [float] (radians)
@@ -368,10 +370,6 @@ class UnBinnedData(DataIO):
         lonX[lonX > np.pi] -= 2*np.pi
         lonZ[lonZ > np.pi] -= 2*np.pi
 
-        # Construct Y direction from X and Z directions
-        lonY, latY = self.construct_scy(lonX, latX,
-                                        lonZ, latZ)
-
         # Convert dg vector from 3D cartesian coordinates to spherical
         # polar coordinates, and then extract distance b/n first two
         # interactions (in cm), psi (rad), and chi (rad). The angles
@@ -420,9 +418,6 @@ class UnBinnedData(DataIO):
         cosi_dataset = {
             'Energies' : erg,
             'TimeTags' : tt,
-            'Xpointings (glon,glat)' : np.column_stack((lonX,latX)),
-            'Ypointings (glon,glat)' : np.column_stack((lonY,latY)),
-            'Zpointings (glon,glat)' : np.column_stack((lonZ,latZ)),
             'Phi' : phi,
             'Chi local' : chi_loc,
             'Psi local' : psi_loc,
@@ -583,9 +578,6 @@ class UnBinnedData(DataIO):
         units = {
             'Energies': u.keV,
             'TimeTags': u.s,
-            'Xpointings (glon,glat)': u.rad,
-            'Ypointings (glon,glat)': u.rad,
-            'Zpointings (glon,glat)': u.rad,
             'Phi': u.rad,
             'Chi local': u.rad,
             'Psi local': u.rad,
@@ -594,17 +586,19 @@ class UnBinnedData(DataIO):
             'Psi galactic': u.deg,
         }
 
+        columns = {name: values for name, values in self.cosi_dataset.items()
+                   if name not in self._pointing_columns}
         if self.unbinned_output == 'fits':
             # For fits output
-            table = Table(self.cosi_dataset,
-                          units=[units.get(key) for key in self.cosi_dataset],
+            table = Table(columns,
+                          units=[units.get(key) for key in columns],
                           meta={'version':cosipy.__version__})
             table.write(f"{output_name}.fits.gz", overwrite=True)
         elif self.unbinned_output == 'hdf5':
             # For hdf5 output
             with h5py.File(f'{output_name}.hdf5', 'w') as hf:
-                for each in self.cosi_dataset.keys():
-                    hf.create_dataset(each, data=self.cosi_dataset[each], compression='gzip')
+                for name, values in columns.items():
+                    hf.create_dataset(name, data=values, compression='gzip')
 
     @classmethod
     def open(cls, filename):
@@ -612,8 +606,9 @@ class UnBinnedData(DataIO):
 
         Accepts COSI HEASARC GCT L2 FITS and the legacy cosipy FITS and HDF5
         formats. TimeTags are Unix seconds. Psi local is colatitude in radians,
-        while Psi galactic is latitude in degrees. L2 files provide event IDs
-        and do not contain the per-event spacecraft pointings in legacy files.
+        while Psi galactic is latitude in degrees. L2 files provide event IDs.
+        The reader skips legacy pointing columns. For spacecraft attitude at
+        event times, interpolate a SpacecraftHistory.
         """
         filename = Path(filename)
         if h5py.is_hdf5(filename):
@@ -650,22 +645,24 @@ class UnBinnedData(DataIO):
             'EventID': np.array(data['EVENTID']),
         }
 
-    @staticmethod
-    def _open_legacy_fits(events):
+    @classmethod
+    def _open_legacy_fits(cls, events):
         warnings.warn(
             "The legacy cosipy unbinned FITS format is deprecated. Use HEASARC GCT L2 FITS.",
             DeprecationWarning, stacklevel=4,
         )
-        return {name: events.data[name] for name in events.columns.names}
+        return {name: events.data[name] for name in events.columns.names
+                if name not in cls._pointing_columns}
 
-    @staticmethod
-    def _open_hdf5(filename):
+    @classmethod
+    def _open_hdf5(cls, filename):
         warnings.warn(
             "The legacy cosipy unbinned HDF5 format is deprecated. Use HEASARC GCT L2 FITS.",
             DeprecationWarning, stacklevel=3,
         )
         with h5py.File(filename, "r") as source:
-            return {name: np.array(source[name]) for name in source}
+            return {name: np.array(source[name]) for name in source
+                    if name not in cls._pointing_columns}
 
     def get_dict_from_fits(self, input_fits):
         """Read a FITS event file into the cosipy column dictionary."""

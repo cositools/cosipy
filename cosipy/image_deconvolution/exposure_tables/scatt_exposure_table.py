@@ -6,10 +6,11 @@ import pandas as pd
 
 import astropy.units as u
 from astropy.coordinates import SkyCoord
+from astropy.time import Time
 from histpy import Histogram, HealpixAxis, Axis
 from scoords import SpacecraftFrame
 
-from cosipy.spacecraftfile import SpacecraftAxisMap
+from cosipy.spacecraftfile import SpacecraftAxisMap, SpacecraftHistory
 
 from .exposure_table_base import ExposureTableBase
 
@@ -157,13 +158,13 @@ class SpacecraftAttitudeExposureTable(ExposureTableBase):
 
         n_pointing = len(pointing_list[0])
 
-        x_pointings, _, z_pointings = orientation.attitude.as_axes()
+        x_pointings, _, z_pointings = pointing_list
 
-        l_x = x_pointings.l.value[:-1]
-        b_x = x_pointings.b.value[:-1]
+        l_x = x_pointings.l.deg
+        b_x = x_pointings.b.deg
 
-        l_z = z_pointings.l.value[:-1]
-        b_z = z_pointings.b.value[:-1]
+        l_z = z_pointings.l.deg
+        b_z = z_pointings.b.deg
 
         earth_zenith_coord = orientation.earth_zenith.transform_to('galactic')
 
@@ -273,7 +274,7 @@ class SpacecraftAttitudeExposureTable(ExposureTableBase):
 
         return map_pointing_zx
 
-    def get_binned_data(self, unbinned_event, psichi_binning = 'local', sparse = False):
+    def get_binned_data(self, unbinned_event, psichi_binning='local', sparse=False, orientation=None):
         """
         Create binned data from unbinned events using spacecraft attitude binning.
 
@@ -288,6 +289,10 @@ class SpacecraftAttitudeExposureTable(ExposureTableBase):
             Coordinate system for PsiChi axis: 'local' or 'galactic'.
         sparse : bool, default False
             If True, use sparse array representation.
+        orientation : :py:class:`cosipy.spacecraftfile.SpacecraftHistory`, optional
+            History to interpolate at event times. Defaults to the event data's
+            configured spacecraft history file. Events outside its time range
+            are assigned to the attitude underflow bin.
 
         Returns
         -------
@@ -318,15 +323,19 @@ class SpacecraftAttitudeExposureTable(ExposureTableBase):
         n_scatt_bins = len(self)
         scatt_axis = Axis(np.arange(n_scatt_bins + 1), label='ScAtt')
 
-        is_nest = True if self.scheme == 'nested' else False
-
-        nside_scatt = self.nside
-
-        zindex = hp.ang2pix(nside_scatt, unbinned_event.cosi_dataset['Zpointings (glon,glat)'].T[0] * 180 / np.pi,
-                            unbinned_event.cosi_dataset['Zpointings (glon,glat)'].T[1] * 180 / np.pi, nest=is_nest, lonlat=True)
-        xindex = hp.ang2pix(nside_scatt, unbinned_event.cosi_dataset['Xpointings (glon,glat)'].T[0] * 180 / np.pi,
-                            unbinned_event.cosi_dataset['Xpointings (glon,glat)'].T[1] * 180 / np.pi, nest=is_nest, lonlat=True)
-        scatt_data = np.array( [ exposure_dict[(z, x)] + 0.5 if (z,x) in exposure_dict.keys() else -1 for z, x in zip(zindex, xindex)] ) # should this "0.5" be needed?
+        if orientation is None:
+            orientation = SpacecraftHistory.open(unbinned_event.ori_file)
+        times = Time(unbinned_event.cosi_dataset['TimeTags'], format='unix')
+        covered = (orientation.tstart <= times) & (times <= orientation.tstop)
+        scatt_data = np.full(times.size, -1.0)
+        if np.any(covered):
+            attitude = orientation.interp_attitude(times[covered]).transform_to('galactic')
+            x_pointings, _, z_pointings = attitude.as_axes()
+            nest = self.scheme == 'nested'
+            zindex = hp.ang2pix(self.nside, z_pointings.l.deg, z_pointings.b.deg, nest=nest, lonlat=True)
+            xindex = hp.ang2pix(self.nside, x_pointings.l.deg, x_pointings.b.deg, nest=nest, lonlat=True)
+            scatt_data[covered] = [exposure_dict.get((z, x), -1) + 0.5
+                                   for z, x in zip(zindex, xindex)]
 
         # Initialize histogram:
         binned_data = Histogram([scatt_axis,

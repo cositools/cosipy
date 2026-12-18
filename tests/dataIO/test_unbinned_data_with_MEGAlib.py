@@ -41,12 +41,6 @@ def test_unbinned_data_with_MEGAlib(tmp_path):
     time_old = dict_old["TimeTags"][:ntestsamples]
     phi_old = dict_old["Phi"][:ntestsamples]
     dist_old = dict_old["Distance"][:ntestsamples]
-    lonX_old = dict_old["Xpointings"].T[0][:ntestsamples]
-    latX_old = dict_old["Xpointings"].T[1][:ntestsamples]
-    lonZ_old = dict_old["Zpointings"].T[0][:ntestsamples]
-    latZ_old = dict_old["Zpointings"].T[1][:ntestsamples]
-    lonY_old = dict_old["Ypointings"].T[0][:ntestsamples]
-    latY_old = dict_old["Ypointings"].T[1][:ntestsamples]
     chi_loc_old = dict_old['Chi local'][:ntestsamples]
     psi_loc_old = dict_old['Psi local'][:ntestsamples]
     chi_gal_old = dict_old['Chi galactic'][:ntestsamples]
@@ -57,11 +51,9 @@ def test_unbinned_data_with_MEGAlib(tmp_path):
     # so we exclude them from the comparison.
     psi_zero_index = psi_loc_old == 0
 
-    # For comparing lonZ, lonX and chi_gal, we ignore values near +/- pi,
+    # For comparing chi_gal, we ignore values near +/- pi,
     # b/c small differences here lead to ~2pi discrepancies. 
     cutoff = 0.1 * (np.pi/180)
-    lonZ_bad_index = (np.pi - lonZ_old < cutoff) | (np.pi - np.absolute(lonZ_old) < cutoff)
-    lonX_bad_index = (np.pi - lonX_old < cutoff) | (np.pi - np.absolute(lonX_old) < cutoff)
     chi_gal_bad_index = (np.pi - chi_gal_old < cutoff) | (np.pi - np.absolute(chi_gal_old) < cutoff)
 
     # Define dictionaries for comparing:
@@ -69,12 +61,6 @@ def test_unbinned_data_with_MEGAlib(tmp_path):
     time_dict = {"old":time_old,"new":analysis.cosi_dataset["TimeTags"],"name":"TimeTags","units":"s"}
     phi_dict = {"old":phi_old,"new":analysis.cosi_dataset["Phi"],"name":"Phi","units":"rad"}
     dist_dict = {"old":dist_old,"new":analysis.cosi_dataset["Distance"],"name":"Distance","units":"cm"}
-    lonX_dict = {"old":lonX_old[~lonX_bad_index],"new":analysis.cosi_dataset["Xpointings (glon,glat)"].T[0][~lonX_bad_index],"name":"lonX","units":"rad"}
-    latX_dict = {"old":latX_old,"new":analysis.cosi_dataset["Xpointings (glon,glat)"].T[1],"name":"latX","units":"rad"}
-    lonZ_dict = {"old":lonZ_old[~lonZ_bad_index],"new":analysis.cosi_dataset["Zpointings (glon,glat)"].T[0][~lonZ_bad_index],"name":"lonZ","units":"rad"}
-    latZ_dict = {"old":latZ_old,"new":analysis.cosi_dataset["Zpointings (glon,glat)"].T[1],"name":"latZ","units":"rad"}
-    lonY_dict = {"old":lonY_old,"new":analysis.cosi_dataset["Ypointings (glon,glat)"].T[0],"name":"lonY","units":"rad"}
-    latY_dict = {"old":latY_old,"new":analysis.cosi_dataset["Ypointings (glon,glat)"].T[1],"name":"latY","units":"rad"}
     chi_loc_dict = {"old":chi_loc_old[~psi_zero_index],"new":analysis.chi_loc_test[~psi_zero_index],"name":"chi_loc","units":"rad"}
     psi_loc_dict = {"old":psi_loc_old,"new":analysis.psi_loc_test,"name":"psi_loc","units":"rad"}
     chi_gal_dict = {"old":chi_gal_old[~chi_gal_bad_index],"new":analysis.chi_gal_test[~chi_gal_bad_index],"name":"chi_gal","units":"rad"}
@@ -84,7 +70,7 @@ def test_unbinned_data_with_MEGAlib(tmp_path):
     # Make comparison:
     print("Comparing to MEGAlib calculation:")
     test_list = [energies_dict,time_dict,phi_dict,\
-            dist_dict,lonX_dict,latX_dict,lonZ_dict,latZ_dict,lonY_dict,latY_dict,\
+            dist_dict,\
             chi_loc_dict,psi_loc_dict,chi_gal_dict,psi_gal_dict,CO_seq_dict]
     for each in test_list:
         diff = compare(each["old"],each["new"],each["name"],make_plots=False)

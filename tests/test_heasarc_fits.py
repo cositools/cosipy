@@ -134,3 +134,29 @@ def test_binned_response_axes_units_and_slices(tmp_path, kind):
         expected_slice = np.take(counts[3], [1, 2], axis=labels.index('Em') - 1)
         np.testing.assert_array_equal(response.get_counts(3, slice(1, 3)), expected_slice)
         np.testing.assert_array_equal(response.to_dr().contents.value, expected)
+
+
+@pytest.mark.parametrize('suffix', ['fits.gz', 'hdf5'])
+def test_legacy_events_skip_pointing_columns(tmp_path, suffix):
+    import h5py
+    from astropy.table import Table
+
+    path = tmp_path / f'legacy.{suffix}'
+    pointings = np.zeros((2, 2))
+    data = {'TimeTags': [1.0, 2.0], 'Energies': [511.0, 511.0]}
+    for axis in 'XYZ':
+        data[f'{axis}pointings'] = pointings
+        data[f'{axis}pointings (glon,glat)'] = pointings
+
+    if suffix == 'hdf5':
+        with h5py.File(path, 'w') as output:
+            for name, values in data.items():
+                output[name] = values
+    else:
+        Table(data).write(path)
+
+    with pytest.warns(DeprecationWarning, match='legacy cosipy unbinned'):
+        events = UnBinnedData.open(path)
+    assert set(events) == {'TimeTags', 'Energies'}
+    np.testing.assert_array_equal(events['TimeTags'], data['TimeTags'])
+    np.testing.assert_array_equal(events['Energies'], data['Energies'])
