@@ -178,6 +178,8 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
     t = Table([eff_area], names=['EFF_AREA'])   
     thdu = fits.BinTableHDU(t)
     thdu.header['EXTNAME'] = ('EFF_AREA')
+    # unit of the response (counts are unitless), from DRM.attrs['UNIT'] in the hdf5 file
+    thdu.header['TUNIT1'] = (rh5.unit.to_string(), 'physical unit of effective area')
     thdu.header['TELESCOP'] = ('COSI', 'Observatory Name')
     thdu.header['INSTRUME'] = ('GCT', 'Germanium Compton Telescope')
     thdu.header['CCLS0001'] = 'CPF'
@@ -248,19 +250,21 @@ def rsp2fits(drmdir = '/home/idies/workspace/Temporary/cositesting/scratch/cosi/
     counts = counts.transpose(idx_order)
     # create FITS format response file
     try:
-        create_response_fits(counts, hdr, axes, filename=rspnamefits, overwrite=overwrite)
+        create_response_fits(counts, hdr, axes, eff_area, filename=rspnamefits, overwrite=overwrite)
     except Exception as e:
         print(f'Error creating FITS response file ({e})')
         return 1
     return 0
 
-def create_response_fits(counts, hdr, axes, filename='response.fits', overwrite=True):
+def create_response_fits(counts, hdr, axes, eff_area, filename='response.fits', overwrite=True):
     """
     Creates a FITS file from a counts array and a header dictionary.
     
     Parameters:
     - counts: numpy array (768, 10, 10, 30, 768)
     - hdr: dict-like object containing header strings/values from axes, hdr, fd_axis_order = r._read_response_header(f)
+    - axes: histpy Axes of the response, in the same order as the counts array
+    - eff_area: effective area correction per Ei bin (scalar or array), from r._get_eff_area_correction(axes, hdr)
     - filename: str, the output filename
     """
     print(f'Writing {filename}')
@@ -341,55 +345,94 @@ def create_response_fits(counts, hdr, axes, filename='response.fits', overwrite=
     # primary_hdu.header['CRPIX1'] = 1.0
     primary_hdu.header['DATE'] = (Time.now().fits, 'File creation date')
 
-    # create binary table of AXES edges and units
-    # build remaining columns from axes
-    cols = []
-    for i in range(len(axes)):
-        a = axes[i]
-        if isinstance(a.edges, u.Quantity):
-            cols.append(fits.Column(name=a[i].label,
-                                    format=f'{len(a.edges)}J',
-                                    array=[a.edges.value],unit=a.edges.unit.to_string()))
-        else:
-            cols.append(fits.Column(name=a[i].label,
-                            format=f'{len(a.edges)}J',
-                            array=[a.edges]))    
-    # col3 = fits.Column(name='ENERG_OUT', format='10E', array=[energy_out])
-    # col4 = fits.Column(name='OFF_AXIS', format='30E', array=[off_axis])
+    hdul = fits.HDUList([primary_hdu])
 
-    # 3. Create HDU
-    hdu = fits.BinTableHDU.from_columns(cols)
-    
-    # 4. Add custom keywords for HEALPIX info
-    hdu.header['HEAL_S'] = 'SPACECRAFT'
-    hdu.header['HEAL_C'] = 'CELESTIAL'
-    hdu.header['NSIDE'] = axes[0].nside
+    # create binary table of AXES edges and units (same layout as convert_h5_to_fits)
+    # each axis will have its own bintable extension with EXTNAME = axes[i].label
+    # tunit = []
+    names = ['EDGES']
 
-    hdu.header['EXTNAME'] = ('EDGES', 'bin edges for the primary array')
-    hdu.header['TELESCOP'] = ('COSI', 'Observatory Name')
-    hdu.header['INSTRUME'] = ('GED', 'Observatory instrument')
-    hdu.header['CCLS0001'] = 'CPF'
-    hdu.header['CDTP0001'] = 'DATA'
-    hdu.header['CCNM0001'] = 'FULL_RESPONSE'
-    hdu.header['CBD10001'] = 'THETA(0.0)deg'
-    hdu.header['CBD20001'] = 'NONE'
-    hdu.header['CBD30001'] = 'NONE'
-    hdu.header['CBD40001'] = 'NONE'
-    hdu.header['CBD50001'] = 'NONE'
-    hdu.header['CBD60001'] = 'NONE'
-    hdu.header['CBD60001'] = 'NONE'
-    hdu.header['CBD80001'] = 'NONE'
-    hdu.header['CBD90001'] = 'NONE'
-    hdu.header['CVSD0001'] = '2026-01-01'
-    hdu.header['CVST0001'] = '12:00:00'
-    hdu.header['HDUCLASS'] = 'OGIP'
-    hdu.header['HDUCLAS1'] = 'RESPONSE'
-    hdu.header['HDUCLAS2'] = 'RSP_MATRIX'
-    hdu.header['HDUCLAS1'] = 'FULL'
-    hdu.header['DATE'] = (Time.now().fits, 'File creation date')
-    
+    for a in axes:
+        cols=a.edges
+        #cols.append(a.centers.append(-1))
+        t = Table([cols], names=names)
+        thdu = fits.BinTableHDU(t)
+        axdesc = RspConverter.axis_description[a.label]
+        thdu.header['EXTNAME'] = (str(a.label),'axis label')
+        thdu.header['EXTDESC'] = (axdesc,'Extension description')
+        thdu.header['TELESCOP'] = ('COSI', 'Observatory Name')
+        thdu.header['INSTRUME'] = ('GCT', 'Germanium Compton Telescope')
+        thdu.header['CCLS0001'] = 'CPF'
+        thdu.header['CDTP0001'] = 'DATA'
+        thdu.header['CCNM0001'] = ('FULL_IRF','Full Instrument Response File')
+        thdu.header['CBD10001'] = 'THETA(0.0)deg'
+        thdu.header['CBD20001'] = 'NONE'
+        thdu.header['CBD30001'] = 'NONE'
+        thdu.header['CBD40001'] = 'NONE'
+        thdu.header['CBD50001'] = 'NONE'
+        thdu.header['CBD60001'] = 'NONE'
+        thdu.header['CBD60001'] = 'NONE'
+        thdu.header['CBD80001'] = 'NONE'
+        thdu.header['CBD90001'] = 'NONE'
+        thdu.header['CVSD0001'] = '2026-01-01'
+        thdu.header['CVST0001'] = '12:00:00'
+        # thdu.header['HDUCLASS'] = 'OGIP'
+        # thdu.header['HDUCLAS1'] = 'RESPONSE'
+        # thdu.header['HDUCLAS2'] = 'RSP_MATRIX'
+        # thdu.header['HDUCLAS1'] = 'FULL'
+        thdu.header['DATE'] = (Time.now().fits, 'File creation date')
+
+        try:
+            tu= a.edges.unit
+        except Exception as e:
+            tu=''
+        if len(str(tu))>0:
+            thdu.header['TUNIT1']= (f"{str(tu).strip()}","physical unit of axis")
+
+        keys = list(vars(a).keys())
+        keys.remove('_unit')
+        keys.remove('_edges')
+        keys.remove('_label')
+
+        for k in keys:
+            val = a.__dict__[k]
+            if val:
+                thdu.header[f"HIERARCH {k.replace('_','').upper().strip()}"] = a.__dict__[k]
+
+        hdul.append(thdu)
+    # Add Effective Area
+    # one value per Ei bin (the correction may be a scalar), as in RspConverter._create_h5
+    eff_area = np.broadcast_to(eff_area, axes['Ei'].nbins)
+    t = Table([eff_area], names=['EFF_AREA'])
+    thdu = fits.BinTableHDU(t)
+    thdu.header['EXTNAME'] = ('EFF_AREA')
+    # same unit that RspConverter._create_h5 records for the response
+    thdu.header['TUNIT1'] = ('cm2', 'physical unit of effective area')
+    thdu.header['TELESCOP'] = ('COSI', 'Observatory Name')
+    thdu.header['INSTRUME'] = ('GCT', 'Germanium Compton Telescope')
+    thdu.header['CCLS0001'] = 'CPF'
+    thdu.header['CDTP0001'] = 'DATA'
+    thdu.header['CCNM0001'] = ('FULL_IRF','Full Instrument Response File')
+    thdu.header['CBD10001'] = 'THETA(0.0)deg'
+    thdu.header['CBD20001'] = 'NONE'
+    thdu.header['CBD30001'] = 'NONE'
+    thdu.header['CBD40001'] = 'NONE'
+    thdu.header['CBD50001'] = 'NONE'
+    thdu.header['CBD60001'] = 'NONE'
+    thdu.header['CBD60001'] = 'NONE'
+    thdu.header['CBD80001'] = 'NONE'
+    thdu.header['CBD90001'] = 'NONE'
+    thdu.header['CVSD0001'] = '2026-01-01'
+    thdu.header['CVST0001'] = '12:00:00'
+    thdu.header['HDUCLASS'] = 'OGIP'
+    thdu.header['HDUCLAS1'] = 'SPECRESP'
+    # thdu.header['HDUCLAS2'] = 'RSP_MATRIX'
+    # thdu.header['HDUCLAS1'] = 'FULL'
+    thdu.header['DATE'] = (Time.now().fits, 'File creation date')
+    # append thdu to hdul
+    hdul.append(thdu)
+
     # 3. Write to file
-    hdul = fits.HDUList([primary_hdu, hdu])
 
     hdul.writeto(filename, overwrite=overwrite)
     
