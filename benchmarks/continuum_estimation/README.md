@@ -43,3 +43,23 @@ The harmonic fill had the smallest error per cell, but the Crab flux from the in
 For the spectrum comparison I folded a single power law through the precomputed response and fit it with a free background multiplier in the masked cells. The GCN results come from one seed and 20 epochs per plane. Fixing what the model sees and which cells enter the loss passed the regression test and increased the error on that run.
 
 See the [COSIPY continuum tutorial](https://cositools-cosipy.readthedocs.io/en/latest/tutorials/background_estimation/continuum_estimation/BG_estimationNN_example.html) for the input files and the full spectral fitting workflow.
+
+## Check how the background moves the Crab flux
+
+```bash
+python diagnose_crab_flux.py
+```
+
+I scanned 40% to 90% response containment, using the precomputed response to fit the same power law inside the source mask and across all cells. The CSV and plot have both the fitted shifts and a first-order prediction from the derivatives of source normalization, photon index, and background normalization. To see how much of the error comes from the fill, I ran each method with just the simulated background. Then I ran it with the Crab added to see how much the fill changes due to leakage. For the two linear methods I also checked the result by filling the Crab-only counts directly.
+
+For the tutorial fit I used the full detector response, spacecraft history, and Crab Band model from the notebook. I kept the Band shape fixed and fit the Crab amplitude and background normalization. The script reports the integrated flux over the same 300–1,000 keV band as the power-law fit.
+
+```bash
+python compare_tutorial_fits.py \
+  --detector-response /path/to/tutorial-response.h5 \
+  --orientation /path/to/tutorial-orientation.fits \
+  --spectral-model /path/to/crab_DC2_astromodel.yaml \
+  --background interpolation results/dc3_interp_0p6/interp_estimated_bg.h5 \
+  --background harmonic results/dc3_harmonic_0p6/harmonic_estimated_bg.h5 \
+  --background poisson_0.03 results/dc3_poisson_0p6/poisson_estimated_bg.h5
+```
