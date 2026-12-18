@@ -1,4 +1,5 @@
 import json
+from os import PathLike
 import warnings
 from pathlib import Path
 from typing import Union, Optional
@@ -361,14 +362,17 @@ class SpacecraftHistory:
 
         Parameters
         ----------
-        filename : str
-            The file path of the pointings.
+        filename : str, path-like, or iterable of paths
+            One file or multiple files in any order. Their time intervals
+            must not overlap. At a shared boundary, use the next file's
+            sample. Interpolate missing interior samples and assign zero
+            livetime to gaps. A missing final sample uses the previous one.
         tstart:
-            Start reading the file from an interval *including* this
+            Start reading the history from an interval *including* this
             time. Use select_interval() to cut the SC file at exactly
             this time.
         tstop:
-            Stop reading the file at an interval *including* this
+            Stop reading the history at an interval *including* this
             time. Use select_interval() to cut the SC file at exactly
             this time.
 
@@ -379,17 +383,86 @@ class SpacecraftHistory:
 
         """
 
+        paths = [filename] if isinstance(filename, (str, PathLike)) else list(filename)
+        if not paths:
+            raise ValueError("At least one spacecraft history file is required")
+        if len(paths) == 1:
+            history, _ = cls._open_file(paths[0], tstart, tstop)
+            return history
+
+        histories = sorted((cls._open_file(path) for path in paths),
+                           key=lambda entry: entry[0].tstart)
+        return cls._join_files(histories, tstart, tstop)
+
+    @classmethod
+    def _open_file(cls, filename, tstart=None, tstop=None):
+        """Read one file and report whether it records its stop sample."""
         filename = Path(filename)
         if filename.suffix.lower() == ".ori":
-            return cls._open_ori(filename, tstart, tstop)
+            return cls._open_ori(filename, tstart, tstop), True
 
         with fits.open(filename, memmap=True) as hdus:
             if 'SC_DATA' in hdus:
-                return cls._open_heasarc(hdus['SC_DATA'], tstart, tstop)
+                return cls._open_heasarc(hdus['SC_DATA'], tstart, tstop), False
             if (len(hdus) > 1 and isinstance(hdus[1], fits.BinTableHDU)
                     and 'TimeStamp' in hdus[1].columns.names):
-                return cls._open_legacy_fits(hdus[1], tstart, tstop)
+                return cls._open_legacy_fits(hdus[1], tstart, tstop), True
             raise ValueError(f"No spacecraft history table found in {filename}")
+
+    @classmethod
+    def _join_files(cls, histories, tstart, tstop):
+        first_history = histories[0][0]
+        scale = first_history.obstime.scale
+        time_parts = []
+        quaternion_parts = []
+        position_parts = []
+        livetime_parts = []
+
+        for index, (history, recorded_stop) in enumerate(histories):
+            times = getattr(history.obstime, scale)
+            quaternions = history.attitude.as_quat()
+            positions = history.location.cartesian.xyz.to(u.m)
+            livetime_parts.append(history.livetime.to_value(u.s))
+
+            if index + 1 < len(histories):
+                following = histories[index + 1][0]
+                gap = (following.tstart - history.tstop).to_value(u.s)
+                # Allow roundoff when the files use different time scales.
+                if gap < -1e-8:
+                    raise ValueError("Spacecraft history files overlap in time")
+                if gap <= 1e-8:
+                    times, quaternions, positions = times[:-1], quaternions[:-1], positions[:, :-1]
+                else:
+                    livetime_parts.append([0.0])
+                    if not recorded_stop:
+                        fraction = ((history.tstop - history.obstime[-2]) /
+                                    (following.tstart - history.obstime[-2])).value
+                        quaternions[-1] = cls._interp_attitude(
+                            fraction, history.attitude[-2], following.attitude[0]
+                        ).as_quat()
+                        positions[:, -1] = cls._slerp(
+                            fraction, positions[:, -2], following.location[0].cartesian.xyz.to(u.m)
+                        )
+
+            time_parts.append(times)
+            quaternion_parts.append(quaternions)
+            position_parts.append(positions)
+
+        times = Time(np.concatenate([time.jd1 for time in time_parts]),
+                     np.concatenate([time.jd2 for time in time_parts]),
+                     format='jd', scale=scale)
+        times.format = first_history.obstime.format
+        first, last = cls._find_time_index(times, tstart, tstop)
+        times = times[first:last]
+        attitude = Attitude.from_quat(np.concatenate(quaternion_parts)[first:last], frame='galactic')
+        xyz = np.concatenate(position_parts, axis=1)[:, first:last]
+        location = CartesianRepresentation(xyz, copy=False)
+        if all(history.location.is_frame_attr_default('obstime') for history, _ in histories):
+            location = GCRS(location)
+        else:
+            location = GCRS(location, obstime=times)
+        livetime = np.concatenate(livetime_parts)[first:last - 1] * u.s
+        return cls(times, attitude, location, livetime)
 
     @classmethod
     def _open_heasarc(cls, table, tstart=None, tstop=None):
@@ -406,12 +479,26 @@ class SpacecraftHistory:
         edges = edges[first:last]
         times = times[first:last]
 
-        # Use the previous pointing and position at edges with no sample
-        # (the terminal edge and the start of any gap).
         rows = np.searchsorted(starts, edges, side='right') - 1
-        attitude = Attitude.from_quat(data['QPARAM'][rows], frame='icrs').transform_to('galactic')
-        position = u.Quantity(data['SC_POSITION'][rows], table.columns['SC_POSITION'].unit)
-        location = GCRS(CartesianRepresentation(position, xyz_axis=-1), obstime=times)
+        quaternions = np.array(data['QPARAM'][rows], dtype=float)
+        position_unit = u.Unit(table.columns['SC_POSITION'].unit)
+        positions = np.array(data['SC_POSITION'][rows], dtype=float) * position_unit
+
+        # Interpolate unmeasured gap edges between their neighboring samples.
+        # Only the final STOP has no later sample in this file.
+        missing = (edges != starts[rows]) & (rows + 1 < starts.size)
+        if np.any(missing):
+            before = rows[missing]
+            after = before + 1
+            fraction = (edges[missing] - starts[before]) / (starts[after] - starts[before])
+            before_attitude = Attitude.from_quat(data['QPARAM'][before], frame='icrs')
+            after_attitude = Attitude.from_quat(data['QPARAM'][after], frame='icrs')
+            quaternions[missing] = cls._interp_attitude(fraction, before_attitude, after_attitude).as_quat()
+            positions[missing] = cls._slerp(fraction, positions[missing].T,
+                                            data['SC_POSITION'][after].T * position_unit).T
+
+        attitude = Attitude.from_quat(quaternions, frame='icrs').transform_to('galactic')
+        location = GCRS(CartesianRepresentation(positions, xyz_axis=-1), obstime=times)
 
         # The response models the instrument as a whole, so use the mean
         # livetime across GCT detectors. Intervals in gaps have zero exposure.
@@ -782,10 +869,13 @@ class SpacecraftHistory:
 
         # angle between v1, v2
         norm = np.linalg.norm(v1, axis=0) * np.linalg.norm(v2, axis=0)
-        theta = np.arccos(np.einsum('i...,i...->...', v1, v2)/norm)
+        cosine = Quantity(np.einsum('i...,i...->...', v1, v2) / norm, u.one).value
+        angle = np.arccos(np.clip(cosine, -1, 1)) / np.pi
 
-        den = np.sin(theta)
-        return (np.sin((1 - t) * theta) * v1 + np.sin(t * theta) * v2) / den
+        # The sinc form gives the linear-interpolation limit at zero angle.
+        left = (1 - t) * np.sinc((1 - t) * angle)
+        right = t * np.sinc(t * angle)
+        return (left * v1 + right * v2) / np.sinc(angle)
 
     @staticmethod
     def _interp_attitude(t, att1, att2):

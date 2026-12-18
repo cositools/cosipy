@@ -5,6 +5,7 @@ from astropy.io import fits
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
 from histpy import HealpixAxis
+from scipy.spatial.transform import Rotation
 
 from cosipy import SpacecraftHistory, UnBinnedData
 from cosipy.data_io.EmCDSUnbinnedData import TimeTagEmCDSDistanceEventDataInSCFrameFromFile
@@ -63,8 +64,8 @@ def test_spacecraft_history_preserves_gaps_and_last_stop(tmp_path):
     spacecraft = _table('SC_DATA', [
         _column('START', [0, 15, 45], 's'),
         _column('STOP', [15, 30, 60], 's'),
-        _column('QPARAM', [[0, 0, 0, 1]] * 3, format='4D'),
-        _column('SC_POSITION', [[7e6, 0, 0]] * 3, 'm', format='3D'),
+        _column('QPARAM', Rotation.from_euler('z', [[0], [15], [45]], degrees=True).as_quat(), format='4D'),
+        _column('SC_POSITION', [[7e6 + start * 1e3, 0, 0] for start in (0, 15, 45)], 'm', format='3D'),
         _column('GCT_LIVETIME', [[10, 12], [14, 14], [15, 15]], 's', format='2D'),
     ], **_time_reference())
     path = tmp_path / 'history.fits'
@@ -72,7 +73,10 @@ def test_spacecraft_history_preserves_gaps_and_last_stop(tmp_path):
 
     history = SpacecraftHistory.open(path)
     np.testing.assert_allclose(history.livetime.to_value(u.s), [11, 14, 0, 15])
-    np.testing.assert_allclose(history.location.cartesian.x.to_value(u.km), [7000] * 5)
+    np.testing.assert_allclose(history.location.cartesian.x.to_value(u.km),
+                               [7000, 7015, 7030, 7045, 7045])
+    angles = history.attitude.transform_to('icrs').rot.as_euler('zyx', degrees=True)[:, 0]
+    np.testing.assert_allclose(angles, [0, 15, 30, 45, 45], atol=1e-10)
     np.testing.assert_allclose((history.obstime - history.tstart).sec, [0, 15, 30, 45, 60])
     subset = SpacecraftHistory.open(path, tstart=history.tstart + 16 * u.s,
                                     tstop=history.tstart + 33 * u.s)
@@ -84,6 +88,47 @@ def test_spacecraft_history_preserves_gaps_and_last_stop(tmp_path):
     assert np.all(selected.location.obstime == selected.obstime)
     np.testing.assert_allclose(selected.livetime.to_value(u.s), [11 * 2 / 3, 14, 0, 10])
     assert selected.get_earth_occ(SkyCoord(180, 0, unit=u.deg)).all()
+
+
+def test_open_multiple_spacecraft_files(tmp_path):
+    paths = []
+    for starts, stops in [([0, 10], [10, 20]), ([20], [30]), ([50], [60])]:
+        spacecraft = _table('SC_DATA', [
+            _column('START', starts, 's'),
+            _column('STOP', stops, 's'),
+            _column('QPARAM', Rotation.from_euler('z', np.asarray(starts)[:, None], degrees=True).as_quat(), format='4D'),
+            _column('SC_POSITION', [[7e6 + start * 1e3, 0, 0] for start in starts], 'm', format='3D'),
+            _column('GCT_LIVETIME', [10] * len(starts), 's'),
+        ], **_time_reference())
+        path = tmp_path / f'{starts[0]}.fits'
+        fits.HDUList([fits.PrimaryHDU(), spacecraft]).writeto(path)
+        paths.append(path)
+
+    history = SpacecraftHistory.open(reversed(paths))
+    np.testing.assert_allclose((history.obstime - history.tstart).sec, [0, 10, 20, 30, 50, 60])
+    np.testing.assert_array_equal(history.livetime.to_value(u.s), [10, 10, 10, 0, 10])
+    angles = history.attitude.transform_to('icrs').rot.as_euler('zyx', degrees=True)[:, 0]
+    np.testing.assert_allclose(angles, [0, 10, 20, 30, 50, 50], atol=1e-10)
+    np.testing.assert_allclose(history.location.cartesian.x.to_value(u.km),
+                               [7000, 7010, 7020, 7030, 7050, 7050])
+    query = history.tstart + [15, 40, 55] * u.s
+    angles = history.interp_attitude(query).transform_to('icrs').rot.as_euler('zyx', degrees=True)[:, 0]
+    np.testing.assert_allclose(angles, [15, 40, 50], atol=1e-10)
+
+    window = SpacecraftHistory.open(paths, tstart=history.tstart + 25 * u.s,
+                                   tstop=history.tstart + 55 * u.s)
+    np.testing.assert_array_equal(window.livetime.to_value(u.s), [10, 0, 10])
+    assert window.tstart == history.obstime[2]
+    assert window.tstop == history.tstop
+    legacy_path = tmp_path / 'legacy.fits'
+    SpacecraftHistory.open(paths[-1]).write_fits(legacy_path)
+    with pytest.warns(DeprecationWarning, match='legacy cosipy spacecraft FITS'):
+        mixed = SpacecraftHistory.open([*paths[:2], legacy_path])
+    np.testing.assert_allclose((mixed.obstime - history.obstime).sec, 0, atol=1e-7)
+    np.testing.assert_array_equal(mixed.livetime.to_value(u.s), history.livetime.to_value(u.s))
+
+    with pytest.raises(ValueError, match='overlap'):
+        SpacecraftHistory.open([paths[0], paths[0]])
 
 
 @pytest.mark.parametrize('kind', ['detector', 'galactic', 'polarized'])
