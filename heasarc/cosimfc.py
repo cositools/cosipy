@@ -291,7 +291,7 @@ def create_response_fits(counts, hdr, axes, eff_area, filename='response.fits', 
         except Exception as e:
             print(f"Could not add key {key}: {e}")
     primary_hdu.header['TELESCOP'] = ('COSI', 'Name of Observatory')
-    primary_hdu.header['INSTRUME'] = ('GED', 'Name of instrument')
+    primary_hdu.header['INSTRUME'] = ('GCT', 'Germanium Compton Telescope')
     primary_hdu.header['CCLS0001'] = 'CPF'
     primary_hdu.header['CDTP0001'] = 'DATA'
     primary_hdu.header['CCNM0001'] = ('FULL_RESPONSE','hypercube response')
@@ -442,7 +442,8 @@ def create_response_fits(counts, hdr, axes, eff_area, filename='response.fits', 
     # 3. Write to file
 
     hdul.writeto(filename, overwrite=overwrite)
-    
+    stat = ftchecksum(infile=filename, update=True)
+
     print(f"Successfully created {filename}")
     print(f'Time = {Time.now()}')
 
