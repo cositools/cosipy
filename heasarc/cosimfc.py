@@ -17,6 +17,7 @@ import sys
 
 from cosipy.response import RspArfRmfConverter, FullDetectorResponse, RspConverter
 from cosipy.response.RspConverter import RspConverter
+from cosipy.polarization.polarization_axis import PolarizationAxis
 
 from heasoftpy import ftchecksum, ftverify
 from heasoftpy import Config
@@ -25,7 +26,7 @@ Config.allow_failure = True
 from histpy import Axis, Axes, HealpixAxis 
 from histpy import Histogram
 
-from mhealpy import HealpixBase
+from mhealpy import HealpixBase, MAX_NSIDE
 
 from scoords import SpacecraftFrame, Attitude
 
@@ -90,7 +91,7 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
         primary_hdu.header['CBD40001'] = 'NONE'
         primary_hdu.header['CBD50001'] = 'NONE'
         primary_hdu.header['CBD60001'] = 'NONE'
-        primary_hdu.header['CBD60001'] = 'NONE'
+        primary_hdu.header['CBD70001'] = 'NONE'
         primary_hdu.header['CBD80001'] = 'NONE'
         primary_hdu.header['CBD90001'] = 'NONE'
         primary_hdu.header['CVSD0001'] = '2026-01-01'
@@ -98,7 +99,7 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
         primary_hdu.header['HDUCLASS'] = 'OGIP'
         primary_hdu.header['HDUCLAS1'] = 'RESPONSE'
         primary_hdu.header['HDUCLAS2'] = 'RSP_MATRIX'
-        primary_hdu.header['HDUCLAS1'] = 'FULL'
+        primary_hdu.header['HDUCLAS3'] = 'FULL'
         primary_hdu.header['CTYPE1'] = 'PsiChi' 
         #primary_hdu.header['CSYS1'] =  'ALTAZ'
         primary_hdu.header['CTYPE2'] = 'Phi' 
@@ -115,6 +116,8 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
         primary_hdu.header['ORDERING'] = (rh5._axes[0].scheme,'HEALPix ordering scheme')
         primary_hdu.header['NSIDE'] = nside
         primary_hdu.header['NPIX'] = 12*nside**2  # 12 * NSIDE**2
+        if rh5.pa_convention is not None:
+            primary_hdu.header['PACONV'] = (rh5.pa_convention.registered_name, 'Polarization angle reference convention')
         primary_hdu.header['DATE'] = (Time.now().fits, 'File creation date')        # Write header and data
         primary_hdu.writeto(fits_path, overwrite=overwrite)
 
@@ -128,6 +131,8 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
     
     for a in rh5.axes:
         cols=a.edges
+        if isinstance(a, PolarizationAxis):
+            cols = cols.angle   # PolarizationAngle -> astropy Angle (deg)
         #cols.append(a.centers.append(-1))
         t = Table([cols], names=names)
         thdu = fits.BinTableHDU(t)
@@ -145,7 +150,7 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
         thdu.header['CBD40001'] = 'NONE'
         thdu.header['CBD50001'] = 'NONE'
         thdu.header['CBD60001'] = 'NONE'
-        thdu.header['CBD60001'] = 'NONE'
+        thdu.header['CBD70001'] = 'NONE'
         thdu.header['CBD80001'] = 'NONE'
         thdu.header['CBD90001'] = 'NONE'
         thdu.header['CVSD0001'] = '2026-01-01'
@@ -163,15 +168,18 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
         if len(str(tu))>0:
             thdu.header['TUNIT1']= (f"{str(tu).strip()}","physical unit of axis")
             
-        keys = list(vars(a).keys())
-        keys.remove('_unit')
-        keys.remove('_edges')
-        keys.remove('_label')
-
-        for k in keys:
-            val = a.__dict__[k]
-            if val:
-                thdu.header[f"HIERARCH {k.replace('_','').upper().strip()}"] = a.__dict__[k] 
+        # axis metadata: HIERARCH keywords as in the CALDB ICD, plus standard HEALPix keywords
+        thdu.header['HIERARCH SCALE'] = (a.axis_scale, 'Axis binning scale')
+        if isinstance(a, HealpixAxis):
+            thdu.header['HIERARCH ORDER'] = (a.order, 'HEALPix order: log2(NSIDE)')
+            thdu.header['HIERARCH SCHEME'] = (a.scheme, 'HEALPix pixel ordering')
+            thdu.header['HIERARCH NPIXRATIOMAX'] = (MAX_NSIDE**2 // a.nside**2, 'Max pixel ratio')
+            thdu.header['PIXTYPE'] = ('HEALPIX', 'Sky pixelization type')
+            thdu.header['NSIDE'] = (a.nside, 'HEALPix resolution parameter')
+            thdu.header['NPIX'] = (a.npix, 'Number of HEALPix pixels')
+            thdu.header['ORDERING'] = (a.scheme, 'HEALPix pixel ordering')
+            if a.coordsys is not None:
+                thdu.header['COORDSYS'] = (a.coordsys.name, 'Coordinate frame of this HEALPix axis')
 
         hdulist.append(thdu)    
     # Add Effective Area
@@ -191,7 +199,7 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
     thdu.header['CBD40001'] = 'NONE'
     thdu.header['CBD50001'] = 'NONE'
     thdu.header['CBD60001'] = 'NONE'
-    thdu.header['CBD60001'] = 'NONE'
+    thdu.header['CBD70001'] = 'NONE'
     thdu.header['CBD80001'] = 'NONE'
     thdu.header['CBD90001'] = 'NONE'
     thdu.header['CVSD0001'] = '2026-01-01'
@@ -294,7 +302,7 @@ def create_response_fits(counts, hdr, axes, eff_area, filename='response.fits', 
     primary_hdu.header['CBD40001'] = 'NONE'
     primary_hdu.header['CBD50001'] = 'NONE'
     primary_hdu.header['CBD60001'] = 'NONE'
-    primary_hdu.header['CBD60001'] = 'NONE'
+    primary_hdu.header['CBD70001'] = 'NONE'
     primary_hdu.header['CBD80001'] = 'NONE'
     primary_hdu.header['CBD90001'] = 'NONE'
     primary_hdu.header['CVSD0001'] = '2026-01-01'
@@ -302,7 +310,7 @@ def create_response_fits(counts, hdr, axes, eff_area, filename='response.fits', 
     primary_hdu.header['HDUCLASS'] = 'OGIP'
     primary_hdu.header['HDUCLAS1'] = 'RESPONSE'
     primary_hdu.header['HDUCLAS2'] = 'RSP_MATRIX'
-    primary_hdu.header['HDUCLAS1'] = 'FULL'
+    primary_hdu.header['HDUCLAS3'] = 'FULL'
     
     primary_hdu.header['CTYPE1'] = 'PsiChi' 
     #primary_hdu.header['CSYS1'] =  'CELESTIAL'
@@ -354,6 +362,8 @@ def create_response_fits(counts, hdr, axes, eff_area, filename='response.fits', 
 
     for a in axes:
         cols=a.edges
+        if isinstance(a, PolarizationAxis):
+            cols = cols.angle   # PolarizationAngle -> astropy Angle (deg)
         #cols.append(a.centers.append(-1))
         t = Table([cols], names=names)
         thdu = fits.BinTableHDU(t)
@@ -371,7 +381,7 @@ def create_response_fits(counts, hdr, axes, eff_area, filename='response.fits', 
         thdu.header['CBD40001'] = 'NONE'
         thdu.header['CBD50001'] = 'NONE'
         thdu.header['CBD60001'] = 'NONE'
-        thdu.header['CBD60001'] = 'NONE'
+        thdu.header['CBD70001'] = 'NONE'
         thdu.header['CBD80001'] = 'NONE'
         thdu.header['CBD90001'] = 'NONE'
         thdu.header['CVSD0001'] = '2026-01-01'
@@ -389,15 +399,18 @@ def create_response_fits(counts, hdr, axes, eff_area, filename='response.fits', 
         if len(str(tu))>0:
             thdu.header['TUNIT1']= (f"{str(tu).strip()}","physical unit of axis")
 
-        keys = list(vars(a).keys())
-        keys.remove('_unit')
-        keys.remove('_edges')
-        keys.remove('_label')
-
-        for k in keys:
-            val = a.__dict__[k]
-            if val:
-                thdu.header[f"HIERARCH {k.replace('_','').upper().strip()}"] = a.__dict__[k]
+        # axis metadata: HIERARCH keywords as in the CALDB ICD, plus standard HEALPix keywords
+        thdu.header['HIERARCH SCALE'] = (a.axis_scale, 'Axis binning scale')
+        if isinstance(a, HealpixAxis):
+            thdu.header['HIERARCH ORDER'] = (a.order, 'HEALPix order: log2(NSIDE)')
+            thdu.header['HIERARCH SCHEME'] = (a.scheme, 'HEALPix pixel ordering')
+            thdu.header['HIERARCH NPIXRATIOMAX'] = (MAX_NSIDE**2 // a.nside**2, 'Max pixel ratio')
+            thdu.header['PIXTYPE'] = ('HEALPIX', 'Sky pixelization type')
+            thdu.header['NSIDE'] = (a.nside, 'HEALPix resolution parameter')
+            thdu.header['NPIX'] = (a.npix, 'Number of HEALPix pixels')
+            thdu.header['ORDERING'] = (a.scheme, 'HEALPix pixel ordering')
+            if a.coordsys is not None:
+                thdu.header['COORDSYS'] = (a.coordsys.name, 'Coordinate frame of this HEALPix axis')
 
         hdul.append(thdu)
     # Add Effective Area
@@ -419,7 +432,7 @@ def create_response_fits(counts, hdr, axes, eff_area, filename='response.fits', 
     thdu.header['CBD40001'] = 'NONE'
     thdu.header['CBD50001'] = 'NONE'
     thdu.header['CBD60001'] = 'NONE'
-    thdu.header['CBD60001'] = 'NONE'
+    thdu.header['CBD70001'] = 'NONE'
     thdu.header['CBD80001'] = 'NONE'
     thdu.header['CBD90001'] = 'NONE'
     thdu.header['CVSD0001'] = '2026-01-01'
@@ -460,6 +473,10 @@ def convert_hdr2fits(hdr):
     hdr['BEAM'] = hdr['headers']['BE']
     hdr['CENTERED'] = hdr['headers']['CE']
     hdr['DRMVERS'] = hdr['headers']['Version']
+    # polarization angle convention, if any (needed for a Pol axis or relative coordinates)
+    pa_convention = hdr.pop('pa_convention', None)
+    if pa_convention is not None:
+        hdr['PACONV'] = (pa_convention, 'Polarization angle reference convention')
     # for k in hdr['headers']:
     #     hdr[k] = hdr['headers'][k]
     del hdr['norm_params']
