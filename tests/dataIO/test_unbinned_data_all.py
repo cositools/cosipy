@@ -5,6 +5,8 @@ import os
 import shutil
 import gzip
 import numpy as np
+from astropy.coordinates import SkyCoord
+import astropy.units as u
 import pytest
 from cosipy.event_selection.time_selection import TimeSelector
 from astropy.time import Time
@@ -25,33 +27,18 @@ def test_unbinned_data_all(tmp_path):
     # Also test writing output to h5 file.
     analysis.unbinned_output = "hdf5"
     analysis.read_tra(use_ori=True,output_name=tmp_path/"test_h5")
-    xpointings_ori = analysis.cosi_dataset['Xpointings (glon,glat)']
-    ypointings_ori = analysis.cosi_dataset['Ypointings (glon,glat)']
-    zpointings_ori = analysis.cosi_dataset['Zpointings (glon,glat)']
+    dataset = analysis.cosi_dataset
+    directions_ori = SkyCoord(dataset['Chi galactic'], dataset['Psi galactic'],
+                              unit=u.deg, frame='galactic')
 
-    # Read tra file, getting pointing info from tra file.
-    # Also test writing output to fits file.
     analysis.unbinned_output = "fits"
-    analysis.read_tra(use_ori=False,output_name=tmp_path/"test_fits")
-    xpointings_tra = analysis.cosi_dataset['Xpointings (glon,glat)']
-    ypointings_tra = analysis.cosi_dataset['Ypointings (glon,glat)']
-    zpointings_tra = analysis.cosi_dataset['Zpointings (glon,glat)']
-
-    # Compare:
-    xpointings_diff = np.absolute(xpointings_ori - xpointings_tra)
-    ypointings_diff = np.absolute(ypointings_ori - ypointings_tra)
-    zpointings_diff = np.absolute(zpointings_ori - zpointings_tra)
-    
-    # We'll use a tolerance of 1e-3 radians,
-    # which is 0.057 degrees (3.44 arcminutes).
-    # Note: This is an acceptable tolerance for an ori file with
-    # a 1s cadence, but it may need to be adjusted for longer intervals. 
-    check_x = xpointings_diff[xpointings_diff > 1e-3] 
-    check_y = ypointings_diff[ypointings_diff > 1e-3]
-    check_z = zpointings_diff[zpointings_diff > 1e-3]
-    assert len(check_x) == 0
-    assert len(check_y) == 0
-    assert len(check_z) == 0
+    analysis.read_tra(use_ori=False, output_name=tmp_path/"test_fits")
+    dataset = analysis.cosi_dataset
+    assert not any('pointings' in name for name in dataset)
+    directions_tra = SkyCoord(dataset['Chi galactic'], dataset['Psi galactic'],
+                              unit=u.deg, frame='galactic')
+    # The two input attitudes can differ slightly at the file sampling cadence.
+    assert np.all(directions_ori.separation(directions_tra).rad < 2e-3)
 
     # Get total number of events for other tests:
     n_events = len(analysis.cosi_dataset['TimeTags'])
@@ -137,31 +124,12 @@ def test_unbinned_data_nopointings(tmp_path):
     # Read tra file, getting pointing info from ori file.
     analysis.unbinned_output = "hdf5"
     analysis.read_tra(use_ori=True)
-    xpointings_ori = analysis.cosi_dataset['Xpointings (glon,glat)']
-    ypointings_ori = analysis.cosi_dataset['Ypointings (glon,glat)']
-    zpointings_ori = analysis.cosi_dataset['Zpointings (glon,glat)']
+    dataset = analysis.cosi_dataset
 
-    # Test reading tra with no pointing info and external orientation file
+    # Both ways of supplying the external orientation give the same directions.
     analysis.read_tra(sc_orientation=analysis.ori_file)
-    xpointings_tra = analysis.cosi_dataset['Xpointings (glon,glat)']
-    ypointings_tra = analysis.cosi_dataset['Ypointings (glon,glat)']
-    zpointings_tra = analysis.cosi_dataset['Zpointings (glon,glat)']
-    
-    # Compare:
-    xpointings_diff = np.absolute(xpointings_ori - xpointings_tra)
-    ypointings_diff = np.absolute(ypointings_ori - ypointings_tra)
-    zpointings_diff = np.absolute(zpointings_ori - zpointings_tra)
-    
-    # We'll use a tolerance of 1e-3 radians,
-    # which is 0.057 degrees (3.44 arcminutes).
-    # Note: This is an acceptable tolerance for an ori file with
-    # a 1s cadence, but it may need to be adjusted for longer intervals. 
-    check_x = xpointings_diff[xpointings_diff > 1e-3] 
-    check_y = ypointings_diff[ypointings_diff > 1e-3]
-    check_z = zpointings_diff[zpointings_diff > 1e-3]
-    assert len(check_x) == 0
-    assert len(check_y) == 0
-    assert len(check_z) == 0
+    for name in ('Chi galactic', 'Psi galactic'):
+        np.testing.assert_allclose(analysis.cosi_dataset[name], dataset[name])
 
     # Test reading tra with no pointing info and an arbitrary Attitude
     att = Attitude.from_axes(SkyCoord(l=0,b=0,unit=u.deg,frame="galactic"),

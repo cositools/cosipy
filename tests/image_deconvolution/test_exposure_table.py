@@ -52,17 +52,7 @@ def test_scatt_exposure_table(tmp_path):
     analysis.phi_pix_size = full_detector_response.axes['Phi'].widths[0].to(u.deg).value
     analysis.time_bins = 10 #s
 
-    # NOTE: test_data.path / "unbinned_data_MEGAlib_calc.hdf5" is written in a old format!!!
-    _ = analysis.cosi_dataset.pop('Xpointings')
-    analysis.cosi_dataset['Xpointings (glon,glat)'] = _
-
-    _ = analysis.cosi_dataset.pop('Ypointings')
-    analysis.cosi_dataset['Ypointings (glon,glat)'] = _
-
-    _ = analysis.cosi_dataset.pop('Zpointings')
-    analysis.cosi_dataset['Zpointings (glon,glat)'] = _
-
-    binned_signal = exposure_table.get_binned_data(analysis, psichi_binning = 'local', sparse = False)
+    binned_signal = exposure_table.get_binned_data(analysis, psichi_binning='local', sparse=False, orientation=ori)
 
     binned_signal_ref = Histogram.open(test_data.path / "image_deconvolution" / 'test_event_histogram_localCDS_scatt.h5')
 
@@ -91,16 +81,6 @@ def test_time_binned_exposure_table(tmp_path):
     analysis.nside = full_detector_response.axes['PsiChi'].nside
     analysis.phi_pix_size = full_detector_response.axes['Phi'].widths[0].to(u.deg).value
     analysis.time_bins = 10 #s
-
-    # NOTE: test_data.path / "unbinned_data_MEGAlib_calc.hdf5" is written in a old format!!!
-    _ = analysis.cosi_dataset.pop('Xpointings')
-    analysis.cosi_dataset['Xpointings (glon,glat)'] = _
-
-    _ = analysis.cosi_dataset.pop('Ypointings')
-    analysis.cosi_dataset['Ypointings (glon,glat)'] = _
-
-    _ = analysis.cosi_dataset.pop('Zpointings')
-    analysis.cosi_dataset['Zpointings (glon,glat)'] = _
 
     binned_signal = exposure_table.get_binned_data(analysis, psichi_binning = 'local', sparse = False)
 

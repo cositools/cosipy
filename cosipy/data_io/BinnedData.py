@@ -34,9 +34,7 @@ class BinnedData(UnBinnedData):
         Parameters
         ----------
         unbinned_data : str, optional
-            Name of unbinned data file to use. Input file is either
-            .fits or .hdf5 as specified in the unbinned_output
-            parameter in inputs.yaml.
+            Unbinned event file. See :meth:`UnBinnedData.open` for supported formats.
         output_name : str, optional
             Prefix of output file.
         make_binning_plots : bool, optional

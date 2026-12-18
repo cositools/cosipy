@@ -42,14 +42,14 @@ tutorials:
       wasabi_files:
         ComptonSphere/mini-DC2/GalacticScan.inc1.id1.crab2hr.extracted.tra.gz:
           checksum: 408edb7dc2e3dce44c0f275e4ba56fd8
+        COSI-SMEX/DC5/Data/HEASARC/L2_Files/universe_1/cs20280301_mock_universe_1_gct_l2.fits:
+          checksum: d53bc756e7091cf5cb51ce8747f09b8f
 
     spacecraft_file:
       notebook: response/SpacecraftFile.ipynb
       wasabi_files:
-        COSI-SMEX/DC3/Data/Orientation/20280301_3_month_with_orbital_info.fits:
-          checksum: 5e69bc1d55fab9390f90635690f62896
-        COSI-SMEX/cosipy_tutorials/Data/Responses/SMEXv12.Continuum.HEALPixO3_10bins_log_flat.binnedimaging.imagingresponse.h5:
-          checksum: eb72400a1279325e9404110f909c7785
+        COSI-SMEX/DC5/Data/HEASARC/Spacecraft_Files/15_second/cs20280301_15sbin_spacecraft.fits:
+          checksum: a1be0111ae3d4fff3f3388343df63d77
 
     response:
       notebook: response/DetectorResponse.ipynb

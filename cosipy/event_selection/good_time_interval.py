@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import astropy.units as u
 
@@ -6,6 +8,8 @@ from astropy.time import Time
 from astropy.io import fits
 
 from histpy import HealpixAxis
+
+from cosipy.util._fits import mission_time
 
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
@@ -212,29 +216,26 @@ class GoodTimeInterval():
         GoodTimeIntervals
             GTI object
         """
-        infile = fits.open(filename)
-
-        # Search for GTI extension
-        gti_hdu = None
-        for hdu in infile:
-            if isinstance(hdu, fits.BinTableHDU) and hdu.name in ['GTI']:
-                gti_hdu = hdu
-                break
-
-        if gti_hdu is None:
-            infile.close()
-            logger.error("GTI table not found in FITS file")
-
-        # Read time system/format from header
-        time_scale = gti_hdu.header.get('TIMESYS').lower()
-        time_format = gti_hdu.header.get('TIMEFORMAT').lower()
-
-        # Read start and stop times as arrays
-        tstart_list = Time(gti_hdu.data['TSTART'], format=time_format, scale=time_scale)
-        tstop_list = Time(gti_hdu.data['TSTOP'], format=time_format, scale=time_scale)
-
-        infile.close()
-        return cls(tstart_list, tstop_list)
+        with fits.open(filename) as hdus:
+            if 'GTI' not in hdus:
+                raise ValueError(f"No GTI table found in {filename}")
+            gti = hdus['GTI']
+            header = gti.header
+            if 'TIMEFORMAT' in header:
+                # Backward compatibility for standalone cosipy GTI tables.
+                warnings.warn(
+                    "The legacy cosipy FITS GTI format with TIMEFORMAT is deprecated. "
+                    "Use a HEASARC GTI table with a mission time reference.",
+                    DeprecationWarning, stacklevel=2,
+                )
+                scale = header['TIMESYS'].lower()
+                time_format = header['TIMEFORMAT'].lower()
+                starts = Time(gti.data['TSTART'], format=time_format, scale=scale)
+                stops = Time(gti.data['TSTOP'], format=time_format, scale=scale)
+            else:
+                starts = mission_time(gti.data['START'], header)
+                stops = mission_time(gti.data['STOP'], header)
+        return cls(starts, stops)
 
     @classmethod
     def from_pointing_cut(cls,

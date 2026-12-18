@@ -1,4 +1,6 @@
 import json
+from os import PathLike
+import warnings
 from pathlib import Path
 from typing import Union, Optional
 
@@ -31,6 +33,7 @@ from scoords import Attitude, SpacecraftFrame
 
 from .scatt_map import SpacecraftAttitudeMap
 from cosipy.event_selection import GoodTimeInterval
+from cosipy.util._fits import mission_time
 
 import logging
 logger = logging.getLogger(__name__)
@@ -355,19 +358,21 @@ class SpacecraftHistory:
     @classmethod
     def open(cls, filename, tstart:Time = None, tstop:Time = None) -> "SpacecraftHistory":
 
-        """Parses timestamps, axis positions from file and returns to
-        __init__.
+        """Read HEASARC spacecraft FITS, legacy cosipy FITS, or MEGAlib .ori.
 
         Parameters
         ----------
-        filename : str
-            The file path of the pointings.
+        filename : str, path-like, or iterable of paths
+            One file or multiple files in any order. Their time intervals
+            must not overlap. At a shared boundary, use the next file's
+            sample. Interpolate missing interior samples and assign zero
+            livetime to gaps. A missing final sample uses the previous one.
         tstart:
-            Start reading the file from an interval *including* this
+            Start reading the history from an interval *including* this
             time. Use select_interval() to cut the SC file at exactly
             this time.
         tstop:
-            Stop reading the file at an interval *including* this
+            Stop reading the history at an interval *including* this
             time. Use select_interval() to cut the SC file at exactly
             this time.
 
@@ -378,14 +383,131 @@ class SpacecraftHistory:
 
         """
 
-        filename = Path(filename)
+        paths = [filename] if isinstance(filename, (str, PathLike)) else list(filename)
+        if not paths:
+            raise ValueError("At least one spacecraft history file is required")
+        if len(paths) == 1:
+            history, _ = cls._open_file(paths[0], tstart, tstop)
+            return history
 
-        if filename.suffix == ".fits" or filename.suffixes[-2:] == [".fits", ".gz"]:
-            return cls._open_fits(filename, tstart, tstop)
-        elif filename.suffix == ".ori":
-            return cls._open_ori(filename, tstart, tstop)
+        histories = sorted((cls._open_file(path) for path in paths),
+                           key=lambda entry: entry[0].tstart)
+        return cls._join_files(histories, tstart, tstop)
+
+    @classmethod
+    def _open_file(cls, filename, tstart=None, tstop=None):
+        """Read one file and report whether it records its stop sample."""
+        filename = Path(filename)
+        if filename.suffix.lower() == ".ori":
+            return cls._open_ori(filename, tstart, tstop), True
+
+        with fits.open(filename, memmap=True) as hdus:
+            if 'SC_DATA' in hdus:
+                return cls._open_heasarc(hdus['SC_DATA'], tstart, tstop), False
+            if (len(hdus) > 1 and isinstance(hdus[1], fits.BinTableHDU)
+                    and 'TimeStamp' in hdus[1].columns.names):
+                return cls._open_legacy_fits(hdus[1], tstart, tstop), True
+            raise ValueError(f"No spacecraft history table found in {filename}")
+
+    @classmethod
+    def _join_files(cls, histories, tstart, tstop):
+        first_history = histories[0][0]
+        scale = first_history.obstime.scale
+        time_parts = []
+        quaternion_parts = []
+        position_parts = []
+        livetime_parts = []
+
+        for index, (history, recorded_stop) in enumerate(histories):
+            times = getattr(history.obstime, scale)
+            quaternions = history.attitude.as_quat()
+            positions = history.location.cartesian.xyz.to(u.m)
+            livetime_parts.append(history.livetime.to_value(u.s))
+
+            if index + 1 < len(histories):
+                following = histories[index + 1][0]
+                gap = (following.tstart - history.tstop).to_value(u.s)
+                # Allow roundoff when the files use different time scales.
+                if gap < -1e-8:
+                    raise ValueError("Spacecraft history files overlap in time")
+                if gap <= 1e-8:
+                    times, quaternions, positions = times[:-1], quaternions[:-1], positions[:, :-1]
+                else:
+                    livetime_parts.append([0.0])
+                    if not recorded_stop:
+                        fraction = ((history.tstop - history.obstime[-2]) /
+                                    (following.tstart - history.obstime[-2])).value
+                        quaternions[-1] = cls._interp_attitude(
+                            fraction, history.attitude[-2], following.attitude[0]
+                        ).as_quat()
+                        positions[:, -1] = cls._slerp(
+                            fraction, positions[:, -2], following.location[0].cartesian.xyz.to(u.m)
+                        )
+
+            time_parts.append(times)
+            quaternion_parts.append(quaternions)
+            position_parts.append(positions)
+
+        times = Time(np.concatenate([time.jd1 for time in time_parts]),
+                     np.concatenate([time.jd2 for time in time_parts]),
+                     format='jd', scale=scale)
+        times.format = first_history.obstime.format
+        first, last = cls._find_time_index(times, tstart, tstop)
+        times = times[first:last]
+        attitude = Attitude.from_quat(np.concatenate(quaternion_parts)[first:last], frame='galactic')
+        xyz = np.concatenate(position_parts, axis=1)[:, first:last]
+        location = CartesianRepresentation(xyz, copy=False)
+        if all(history.location.is_frame_attr_default('obstime') for history, _ in histories):
+            location = GCRS(location)
         else:
-            raise ValueError("Unsupported file format. Only .ori and .fits/.fits.gz extensions are supported.")
+            location = GCRS(location, obstime=times)
+        livetime = np.concatenate(livetime_parts)[first:last - 1] * u.s
+        return cls(times, attitude, location, livetime)
+
+    @classmethod
+    def _open_heasarc(cls, table, tstart=None, tstop=None):
+        """Read SC_DATA samples at interval starts and preserve GCT exposure."""
+        data = table.data
+        starts = data['START']
+        stops = data['STOP']
+        if not starts.size or np.any(starts >= stops) or np.any(starts[1:] < stops[:-1]):
+            raise ValueError("SC_DATA requires ordered, nonoverlapping time intervals")
+
+        edges = np.union1d(starts, stops)
+        times = mission_time(edges, table.header)
+        first, last = cls._find_time_index(times, tstart, tstop)
+        edges = edges[first:last]
+        times = times[first:last]
+
+        rows = np.searchsorted(starts, edges, side='right') - 1
+        quaternions = np.array(data['QPARAM'][rows], dtype=float)
+        position_unit = u.Unit(table.columns['SC_POSITION'].unit)
+        positions = np.array(data['SC_POSITION'][rows], dtype=float) * position_unit
+
+        # Interpolate unmeasured gap edges between their neighboring samples.
+        # Only the final STOP has no later sample in this file.
+        missing = (edges != starts[rows]) & (rows + 1 < starts.size)
+        if np.any(missing):
+            before = rows[missing]
+            after = before + 1
+            fraction = (edges[missing] - starts[before]) / (starts[after] - starts[before])
+            before_attitude = Attitude.from_quat(data['QPARAM'][before], frame='icrs')
+            after_attitude = Attitude.from_quat(data['QPARAM'][after], frame='icrs')
+            quaternions[missing] = cls._interp_attitude(fraction, before_attitude, after_attitude).as_quat()
+            positions[missing] = cls._slerp(fraction, positions[missing].T,
+                                            data['SC_POSITION'][after].T * position_unit).T
+
+        attitude = Attitude.from_quat(quaternions, frame='icrs').transform_to('galactic')
+        location = GCRS(CartesianRepresentation(positions, xyz_axis=-1), obstime=times)
+
+        # The response models the instrument as a whole, so use the mean
+        # livetime across GCT detectors. Intervals in gaps have zero exposure.
+        live = data['GCT_LIVETIME'][rows[:-1]]
+        if live.ndim > 1:
+            live = live.mean(axis=1)
+        live = np.where(edges[:-1] == starts[rows[:-1]], live, 0)
+        livetime = u.Quantity(live, table.columns['GCT_LIVETIME'].unit).to(u.s)
+        return cls(times, attitude, location, livetime)
 
     @staticmethod
     def _find_time_index(time:Time, tstart:Time, tstop:Time):
@@ -413,27 +535,13 @@ class SpacecraftHistory:
         return start_idx, stop_idx
 
     @classmethod
-    def _open_fits(cls, filename, tstart:Time = None, tstop:Time = None) -> "SpacecraftHistory":
-        """
-        Read orientation data from a FITS file and construct a
-        SpacecraftFile object.  The FITS file is assumed to contain an
-        Astropy QTable produced by the write_fits() method.  Astropy
-        supports .fits.gz natively, so this function can read either
-        compressed or uncompressed FITS.
-
-        Parameters
-        ----------
-        filename : str
-            The file path to the FITS file
-
-        Returns
-        -------
-        cosipy.spacecraftfile.SpacecraftFile
-            The SpacecraftFile object
-
-        """
-
-        t = QTable.read(filename)
+    def _open_legacy_fits(cls, table, tstart:Time = None, tstop:Time = None) -> "SpacecraftHistory":
+        """Read the versioned FITS table produced by write_fits()."""
+        warnings.warn(
+            "The legacy cosipy spacecraft FITS format is deprecated. Use HEASARC spacecraft FITS.",
+            DeprecationWarning, stacklevel=3,
+        )
+        t = QTable.read(table)
 
         #Convert EVERY column to native byte order ---
         for colname in t.colnames:
@@ -761,10 +869,13 @@ class SpacecraftHistory:
 
         # angle between v1, v2
         norm = np.linalg.norm(v1, axis=0) * np.linalg.norm(v2, axis=0)
-        theta = np.arccos(np.einsum('i...,i...->...', v1, v2)/norm)
+        cosine = Quantity(np.einsum('i...,i...->...', v1, v2) / norm, u.one).value
+        angle = np.arccos(np.clip(cosine, -1, 1)) / np.pi
 
-        den = np.sin(theta)
-        return (np.sin((1 - t) * theta) * v1 + np.sin(t * theta) * v2) / den
+        # The sinc form gives the linear-interpolation limit at zero angle.
+        left = (1 - t) * np.sinc((1 - t) * angle)
+        right = t * np.sinc(t * angle)
+        return (left * v1 + right * v2) / np.sinc(angle)
 
     @staticmethod
     def _interp_attitude(t, att1, att2):
@@ -828,9 +939,16 @@ class SpacecraftHistory:
     def interp_location(self, time) -> GCRS:
         points, weights = self.interp_weights(time)
 
-        return self.__class__._interp_location(weights[1],
-                                               self._gcrs[points[0]],
-                                               self._gcrs[points[1]])
+        location = self._interp_location(weights[1], self._gcrs[points[0]], self._gcrs[points[1]])
+        return self._location_with_times(location.cartesian.xyz, time)
+
+    def _location_with_times(self, xyz, times):
+        """Attach coordinates to the history's GCRS frame at the requested times."""
+        frame = self._gcrs if self._gcrs.isscalar else self._gcrs[0]
+        representation = CartesianRepresentation(xyz, copy=False).represent_as(type(frame.data))
+        if not frame.is_frame_attr_default('obstime'):
+            frame = frame.replicate_without_data(obstime=times)
+        return frame.realize_frame(representation, copy=False)
 
     def _cumulative_livetime(self, points, weights) -> u.Quantity:
         cum_livetime_discrete = np.append(0 * self._livetime.unit,
@@ -914,8 +1032,8 @@ class SpacecraftHistory:
                                                                 self._earth_location[points[0]],
                                                                 self._earth_location[points[1]])
 
-        return self.__class__(times, interp_attitude, interp_location,
-                              diff_livetime, interp_earth_location)
+        location = self._location_with_times(interp_location.cartesian.xyz, times)
+        return self.__class__(times, interp_attitude, location, diff_livetime, interp_earth_location)
 
     def select_interval(self, start:Time = None, stop:Time = None) -> "SpacecraftHistory":
         """
@@ -948,6 +1066,8 @@ class SpacecraftHistory:
         if start < self.tstart or stop > self.tstop:
             raise ValueError(f"Input range ({start}-{stop}) is outside the SC history ({self.tstart}-{self.tstop})")
 
+        start = getattr(start, self.obstime.scale)
+        stop = getattr(stop, self.obstime.scale)
         points, weights = self.interp_weights(Time((start, stop)))
         start_points = points[:,0]
         stop_points  = points[:,1]
@@ -957,7 +1077,7 @@ class SpacecraftHistory:
         # Center values
         new_obstime = self.obstime[start_points[1]:stop_points[1]]
         new_attitude = [ self._attitude[start_points[1]:stop_points[1]].rot ]
-        new_location = self._gcrs[start_points[1]:stop_points[1]]
+        location_parts = [self._gcrs[start_points[1]:stop_points[1]].cartesian.xyz]
         new_livetime = self.livetime[start_points[1]:stop_points[0]]
 
         # Only carried over if already available
@@ -973,7 +1093,7 @@ class SpacecraftHistory:
 
             new_obstime = Time(np.append(start.jd1, new_obstime.jd1),
                                np.append(start.jd2, new_obstime.jd2),
-                               format = 'jd')
+                               format='jd', scale=self.obstime.scale)
 
             start_attitude = self._interp_attitude(start_weights[1],
                                                    self._attitude[start_points[0]],
@@ -983,9 +1103,8 @@ class SpacecraftHistory:
 
             start_location = self._interp_location(start_weights[1],
                                                    self._gcrs[start_points[0]],
-                                                   self._gcrs[start_points[1]])[None]
-
-            new_location = np.concatenate((start_location, new_location))
+                                                   self._gcrs[start_points[1]])
+            location_parts.insert(0, start_location.cartesian.xyz[:, None])
 
             if earth_location is not None:
                 start_earth_location = self._interp_earth_location(start_weights[1],
@@ -1002,7 +1121,7 @@ class SpacecraftHistory:
         # excludes stop_points[1]
         new_obstime = Time(np.append(new_obstime.jd1, stop.jd1),
                            np.append(new_obstime.jd2, stop.jd2),
-                           format='jd')
+                           format='jd', scale=self.obstime.scale)
 
         stop_attitude = self._interp_attitude(stop_weights[1],
                                               self._attitude[stop_points[0]],
@@ -1014,9 +1133,9 @@ class SpacecraftHistory:
 
         stop_location = self._interp_location(stop_weights[1],
                                               self._gcrs[stop_points[0]],
-                                              self._gcrs[stop_points[1]])[None]
-
-        new_location = np.concatenate((new_location, stop_location))
+                                              self._gcrs[stop_points[1]])
+        location_parts.append(stop_location.cartesian.xyz[:, None])
+        new_location = self._location_with_times(np.concatenate(location_parts, axis=1), new_obstime)
 
         if earth_location is not None:
             stop_earth_location = self._interp_earth_location(stop_weights[1],
@@ -1062,7 +1181,7 @@ class SpacecraftHistory:
         """
         new_obstime = None
         new_attitude = None
-        new_location = None
+        location_parts = []
         new_livetime = None
         new_earth_location = None
 
@@ -1071,22 +1190,20 @@ class SpacecraftHistory:
 
             _obstime = _sph.obstime
             _attitude = _sph._attitude.as_matrix()
-            _location = _sph._gcrs
+            location_parts.append(_sph.location.cartesian.xyz)
             _livetime = _sph.livetime
             _earth_location = _sph._earth_location
 
             if i == 0:
                 new_obstime = _obstime
                 new_attitude = _attitude
-                new_location = _location
                 new_livetime = _livetime
                 new_earth_location = _earth_location
             else:
                 new_obstime = Time(np.append(new_obstime.jd1, _obstime.jd1),
                                    np.append(new_obstime.jd2, _obstime.jd2),
-                                   format='jd')
+                                   format='jd', scale=self.obstime.scale)
                 new_attitude = np.append(new_attitude, _attitude, axis = 0)
-                new_location = np.concatenate((new_location, _location))
                 new_livetime = np.append(new_livetime, 0 * new_livetime.unit) # assign livetime of zero between GTIs
                 new_livetime = np.append(new_livetime, _livetime)
                 if new_earth_location is not None:
@@ -1095,6 +1212,7 @@ class SpacecraftHistory:
         # finalizing
         new_attitude = Attitude.from_matrix(new_attitude, frame=self._attitude.frame)
         new_obstime.format = self.obstime.format
+        new_location = self._location_with_times(np.concatenate(location_parts, axis=1), new_obstime)
 
         new_history = self.__class__(new_obstime, new_attitude, new_location,
                                      new_livetime, new_earth_location)
@@ -1161,7 +1279,7 @@ class SpacecraftHistory:
             if np.any(dist_earth_center < self._r_earth):
                 logger.warning("computed altitude for orientation is negative!"
                                "clamping to 0")
-                dist_earth_center = np.max(dist_earth_center, self._r_earth)
+                dist_earth_center = np.maximum(dist_earth_center, self._r_earth)
 
             # sine of angle between lines through satellite (1) normal
             # to earth and (2) tangent to earth
@@ -1175,7 +1293,7 @@ class SpacecraftHistory:
             # Simplify this calculation to avoid arcsin/cos.
             min_angle_cos = -np.sqrt(1 - sin_earth_angle**2)
             ez_cart = self._gcrs.cartesian.xyz.value
-            ez_cart /= np.linalg.norm(ez_cart, axis=0)
+            ez_cart = ez_cart / np.linalg.norm(ez_cart, axis=0)
 
             if self._cache_earth_occ:
                 # cache intermediates in case we need to use them
@@ -1184,7 +1302,8 @@ class SpacecraftHistory:
                 self._ez_cart = ez_cart
 
         # get time points at which source is occluded by Earth.
-        is_occluded = (src_vec @ ez_cart <= min_angle_cos)
+        # A time-dependent GCRS frame supplies one source vector per sample.
+        is_occluded = np.einsum('i...,i...->...', src_vec, ez_cart) <= min_angle_cos
 
         return is_occluded
 

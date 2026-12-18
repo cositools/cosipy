@@ -8,6 +8,7 @@ import hdf5plugin
 from astropy.units import Quantity
 import astropy.units as u
 from astropy.coordinates import SkyCoord
+from astropy.io import fits
 
 from scoords import SpacecraftFrame, Attitude
 
@@ -17,6 +18,7 @@ from histpy import Axes, HealpixAxis
 from cosipy.polarization import PolarizationConvention, PolarizationAxis
 
 from .DetectorResponse import DetectorResponse
+from ._fits import response_axes
 from .PointSourceResponse import PointSourceResponse
 from .ExtendedSourceResponse import ExtendedSourceResponse
 
@@ -46,7 +48,7 @@ class FullDetectorResponse(HealpixBase):
     def open(cls, filename, dtype=None, pa_convention=None, cache_size=None):
 
         """
-        Open a detector response file.
+        Open a HEASARC FITS or HDF5 detector response.
 
         Parameters
         ----------
@@ -62,17 +64,39 @@ class FullDetectorResponse(HealpixBase):
         cache_size : int, optional
             Number of NuLambda slices' worth of memory to allocate to
             cache response chunks; if None, use default (which is too
-            small for a useful cache)
+            small for a useful cache). Applies to HDF5 only.
 
         """
 
         filename = Path(filename)
-
-        if filename.suffix == ".h5":
+        if h5.is_hdf5(filename):
             return cls._open_h5(filename, dtype, pa_convention, cache_size)
-        else:
-            raise ValueError(
-                "Unsupported file format. Only .h5 extension is supported.")
+        return cls._open_fits(filename, dtype, pa_convention)
+
+    @classmethod
+    def _open_fits(cls, filename, dtype=None, pa_convention=None):
+        # Image sections keep reads lazy and apply FITS scaling per slice.
+        hdus = fits.open(filename)
+        try:
+            new = cls(filename)
+            new._file = hdus
+            new._filename = filename
+            new._drm = None
+            new._axes = response_axes(hdus, expected_frame='spacecraftframe')
+            if 'EFF_AREA' not in hdus:
+                raise ValueError("Detector response FITS is missing the EFF_AREA table")
+            area = hdus['EFF_AREA']
+            new._unit = u.Unit(area.columns['EFF_AREA'].unit)
+            new._eff_area = np.array(area.data['EFF_AREA'],
+                                     dtype=float if dtype is None else dtype)
+            if new._eff_area.shape != (new._axes['Ei'].nbins,):
+                raise ValueError("EFF_AREA must have one value per incident energy bin")
+            new._counts = hdus[0].section
+            new._init_axes(pa_convention, hdus[0].header.get('PACONV'))
+            return new
+        except Exception:
+            hdus.close()
+            raise
 
     @classmethod
     def _open_h5(cls, filename, dtype=None, pa_convention=None, cache_size=None):
@@ -98,6 +122,7 @@ class FullDetectorResponse(HealpixBase):
         """
         new = cls(filename)
 
+        new._filename = filename
         new._file = h5.File(filename, mode='r')
         new._drm = new._file['DRM']
 
@@ -111,11 +136,6 @@ class FullDetectorResponse(HealpixBase):
         if new._axes[0].label != "NuLambda":
             raise RuntimeError("Full detector response must have NuLambda as its first dimension")
 
-        # is this a relative response?
-        ax_labels = new._axes.labels
-        new._is_relative_cds = \
-            all(x in ax_labels for x in ('Epsilon', 'Phi', 'Theta', 'Zeta'))
-
         new._unit = u.Unit(new._drm.attrs["UNIT"])
 
         # effective area correction for counts
@@ -126,66 +146,7 @@ class FullDetectorResponse(HealpixBase):
             ea = ea.astype(dtype, copy=False)
         new._eff_area = ea
 
-        # Init HealpixMap (local coordinates, main axis)
-        HealpixBase.__init__(new,
-                             base=new._axes['NuLambda'],
-                             coordsys=SpacecraftFrame())
-
-        # retrieve Pol axis, if any
-        pol_axis = new._axes['Pol'] \
-            if 'Pol' in new._axes.labels \
-               else None
-
-        # prefer the pa_convention actually in the response file...
-        file_pa_convention = new._drm.attrs.get("PA_CONVENTION")
-
-        # but if it is not specified, use the pa_convention of the Pol
-        # axis, if any
-        if isinstance(pol_axis, PolarizationAxis):
-                axis_pa_convention = pol_axis.convention.registered_name
-                if file_pa_convention is None:
-                    file_pa_convention = axis_pa_convention
-                else:
-                    assert file_pa_convention == axis_pa_convention
-
-        # if nothing in file, use the provided argument, if any
-        if file_pa_convention is None:
-            file_pa_convention = None if pa_convention is None else pa_convention.lower()
-
-        # response needs a PA convention if it has a Pol
-        # axis or is a relative CDS response
-        needs_pa_convention = \
-            pol_axis is not None or \
-            new._is_relative_cds
-
-        # if response needs a pa_convention is available, complain
-        if needs_pa_convention and file_pa_convention is None:
-            raise RuntimeError("Response requires a pa_convention; please specify one")
-
-        if file_pa_convention is None:
-            new._pa_convention = None
-        else:
-            new._pa_convention = PolarizationConvention.get_convention(file_pa_convention)
-
-        # convert legacy polarization responses to use a real PolarizationAxis
-        if pol_axis is not None and not isinstance(pol_axis, PolarizationAxis):
-            new._axes.set('Pol',
-                          PolarizationAxis(pol_axis.edges,
-                                           pa_convention,
-                                           pol_axis.label,
-                                           pol_axis.unit),
-                          copy=False)
-
-        # axes minus NuLambda -- used for getting pixel slices for PSRs
-        new._rest_axes = new._axes[1:]
-
-        # axes corresponding to CDS dimensions
-        if new._is_relative_cds:
-            cds_labels = ('Epsilon', 'Phi', 'Theta', 'Zeta')
-        else:
-            cds_labels = ('Em', 'Phi', 'PsiChi')
-
-        new._cds_axes = new._axes[cds_labels]
+        new._init_axes(pa_convention, new._drm.attrs.get("PA_CONVENTION"))
 
         if (cache_size is not None):
 
@@ -202,6 +163,69 @@ class FullDetectorResponse(HealpixBase):
         new._counts = new._drm['COUNTS']
 
         return new
+
+    def _init_axes(self, pa_convention, file_pa_convention=None):
+        # is this a relative response?
+        ax_labels = self._axes.labels
+        self._is_relative_cds = \
+            all(x in ax_labels for x in ('Epsilon', 'Phi', 'Theta', 'Zeta'))
+
+        # Init HealpixMap (local coordinates, main axis)
+        HealpixBase.__init__(self,
+                             base=self._axes['NuLambda'],
+                             coordsys=SpacecraftFrame())
+
+        # retrieve Pol axis, if any
+        pol_axis = self._axes['Pol'] \
+            if 'Pol' in self._axes.labels \
+               else None
+
+        # Use the Pol axis convention when the file does not define one separately.
+        if isinstance(pol_axis, PolarizationAxis):
+            axis_pa_convention = pol_axis.convention.registered_name
+            if file_pa_convention is None:
+                file_pa_convention = axis_pa_convention
+            else:
+                assert file_pa_convention == axis_pa_convention
+
+        # if nothing in file, use the provided argument, if any
+        if file_pa_convention is None:
+            file_pa_convention = None if pa_convention is None else pa_convention.lower()
+
+        # response needs a PA convention if it has a Pol
+        # axis or is a relative CDS response
+        needs_pa_convention = \
+            pol_axis is not None or \
+            self._is_relative_cds
+
+        # A polarized or relative response needs a convention.
+        if needs_pa_convention and file_pa_convention is None:
+            raise RuntimeError("Response requires a pa_convention; please specify one")
+
+        if file_pa_convention is None:
+            self._pa_convention = None
+        else:
+            self._pa_convention = PolarizationConvention.get_convention(file_pa_convention)
+
+        # convert legacy polarization responses to use a real PolarizationAxis
+        if pol_axis is not None and not isinstance(pol_axis, PolarizationAxis):
+            self._axes.set('Pol',
+                          PolarizationAxis(pol_axis.edges,
+                                           file_pa_convention,
+                                           pol_axis.label,
+                                           pol_axis.unit),
+                          copy=False)
+
+        # axes minus NuLambda -- used for getting pixel slices for PSRs
+        self._rest_axes = self._axes[1:]
+
+        # axes corresponding to CDS dimensions
+        if self._is_relative_cds:
+            cds_labels = ('Epsilon', 'Phi', 'Theta', 'Zeta')
+        else:
+            cds_labels = ('Em', 'Phi', 'PsiChi')
+
+        self._cds_axes = self._axes[cds_labels]
 
     @property
     def ndim(self):
@@ -315,6 +339,9 @@ class FullDetectorResponse(HealpixBase):
         dict mapping header tags (e.g. "SP") to contents
         """
 
+        if self._drm is None:
+            return dict(self._file[0].header)
+
         # extract the headers in the order that they were written
         hdr_attrs = self._drm["HEADERS"].attrs
         hdr_ids = list(hdr_attrs.keys())
@@ -393,7 +420,7 @@ class FullDetectorResponse(HealpixBase):
     def get_counts(self, pix, em_slice=None):
         """
         Get raw count data for a given NuLambda pixel from the underlying
-        HDF5 file.  Optionally return only a given slice along the Em
+        file. Optionally return only a given slice along the Em
         axis.
 
         Parameters
@@ -423,7 +450,7 @@ class FullDetectorResponse(HealpixBase):
 
         """
 
-        counts = np.array(self._counts)
+        counts = self._counts[:]
 
         data = counts * self._axes.expand_dims(self._eff_area,
                                                self._axes.label_to_index("Ei"))
@@ -435,7 +462,7 @@ class FullDetectorResponse(HealpixBase):
 
     def close(self):
         """
-        Close the HDF5 file containing the response
+        Close the file containing the response
         """
 
         self._file.close()
@@ -464,7 +491,7 @@ class FullDetectorResponse(HealpixBase):
         :py:class:`~pathlib.Path`
         """
 
-        return Path(self._file.filename)
+        return self._filename
 
     def get_interp_response(self, coord):
         """
@@ -1072,6 +1099,8 @@ class FullDetectorResponse(HealpixBase):
                     "Location of the simulated source "
                     "in the spacecraft coordinates"
                 )
+            elif self._drm is None:
+                description = "No description available"
             else:
                 description = self._drm[
                     "AXIS_DESCRIPTIONS"

@@ -1,4 +1,5 @@
 from pathlib import Path
+import warnings
 from typing import Iterable, Iterator, Optional, Union, List
 
 import numpy as np
@@ -466,57 +467,36 @@ class TimeTagEmCDSDistanceEventDataInSCFrameFromArrays(TimeTagEmCDSEventDataInSC
     def distance_cm(self) -> Iterable[float]:
         return self._distance_cm
 
-def _load_dc3_columns(data_path: Union[Path, List[Path]],
-                       extra_columns: Iterable[str] = ()) -> dict:
-    """
-    Read the standard DC3 fits columns needed to build a
-    TimeTagEmCDSEventDataInSCFrameFromArrays (plus any extra columns
-    requested) from one or more fits or hdf5 files, and time-sort the result.
-
-    Parameters
-    ----------
-    data_path: Single fits or hdf5 file, or list of files (concatenated)
-    extra_columns: Names of any additional fits columns to read, e.g. 'Distance'
-
-    Returns
-    -------
-    dict mapping each column name to its time-sorted, concatenated array
-    """
-
-    columns = ['TimeTags', 'Energies', 'Phi', 'Psi local', 'Chi local', *extra_columns]
-
+def _load_event_columns(data_path, extra_columns=()):
+    """Read and time-sort the columns required by the event interfaces."""
+    columns = ('TimeTags', 'Energies', 'Phi', 'Psi local', 'Chi local', *extra_columns)
     if isinstance(data_path, (str, Path)):
-        data_path = [Path(data_path)]
+        data_path = [data_path]
 
-    data = {column: np.empty(0) for column in columns}
-
-    for file in data_path:
-        # get_dict_from_fits/hdf5 is really a static method, no config file needed
-        # You can pass either hdf5 or fits file
-        if "hdf5" in str(file).split("."):
-            data_dict = UnBinnedData.get_dict_from_hdf5(None, str(file))
-        elif "fits" in str(file).split("."):
-            data_dict = UnBinnedData.get_dict_from_fits(None, str(file))
-        else:
-            raise ValueError("You should pass a fits or hdf5 file.")
-
+    chunks = {column: [] for column in columns}
+    event_ids = []
+    for filename in data_path:
+        data = UnBinnedData.open(filename)
         for column in columns:
-            data[column] = np.append(data[column], data_dict[column])
+            chunks[column].append(data[column])
+        event_ids.append(data.get('EventID'))
 
-    # Time sort
-    tsort = np.argsort(data['TimeTags'])
-
-    for column in columns:
-        data[column] = data[column][tsort]
-
+    data = {column: np.concatenate(values).astype(float, copy=False) if values else np.empty(0)
+            for column, values in chunks.items()}
+    order = np.argsort(data['TimeTags'], kind='stable')
+    data = {column: values[order] for column, values in data.items()}
+    if event_ids and all(ids is not None for ids in event_ids):
+        data['EventID'] = np.concatenate(event_ids)[order]
     return data
 
-class TimeTagEmCDSEventDataInSCFrameFromDC3Fits(TimeTagEmCDSEventDataInSCFrameFromArrays):
+
+class TimeTagEmCDSEventDataInSCFrameFromFile(TimeTagEmCDSEventDataInSCFrameFromArrays):
+    """Read HEASARC or legacy event files with :meth:`UnBinnedData.open`."""
 
     def __init__(self, data_path: Union[Path, List[Path]],
                  selection:EventSelectorInterface = None):
 
-        data = _load_dc3_columns(data_path)
+        data = _load_event_columns(data_path)
 
         time = Time(data['TimeTags'], format='unix')
         energy = data['Energies']
@@ -525,14 +505,16 @@ class TimeTagEmCDSEventDataInSCFrameFromDC3Fits(TimeTagEmCDSEventDataInSCFrameFr
         chi = data['Chi local']
 
         # Psi is colatitude (latitude complementary angle)
-        super().__init__(time.jd1, time.jd2, energy, chi, np.pi / 2 - psi, phi, selection = selection)
+        super().__init__(time.jd1, time.jd2, energy, chi, np.pi / 2 - psi, phi,
+                         event_id=data.get('EventID'), selection=selection)
 
-class TimeTagEmCDSDistanceEventDataInSCFrameFromDC3Fits(TimeTagEmCDSDistanceEventDataInSCFrameFromArrays):
+class TimeTagEmCDSDistanceEventDataInSCFrameFromFile(TimeTagEmCDSDistanceEventDataInSCFrameFromArrays):
+    """Read HEASARC or legacy event files with :meth:`UnBinnedData.open`."""
 
     def __init__(self, data_path: Union[Path, List[Path]],
                  selection:EventSelectorInterface = None):
 
-        data = _load_dc3_columns(data_path, extra_columns=['Distance'])
+        data = _load_event_columns(data_path, extra_columns=['Distance'])
 
         time = Time(data['TimeTags'], format='unix')
         energy = data['Energies']
@@ -542,7 +524,8 @@ class TimeTagEmCDSDistanceEventDataInSCFrameFromDC3Fits(TimeTagEmCDSDistanceEven
         distance = data['Distance']
 
         # Psi is colatitude (latitude complementary angle)
-        super().__init__(time.jd1, time.jd2, energy, chi, np.pi / 2 - psi, phi, distance, selection = selection)
+        super().__init__(time.jd1, time.jd2, energy, chi, np.pi / 2 - psi, phi, distance,
+                         event_id=data.get('EventID'), selection=selection)
 
 class EmCDSEventInSCAndGalFrame(EmCDSEventInSCAndGalFrameInterface):
 
@@ -886,12 +869,13 @@ class TimeTagEmCDSEventDataInSCAndGalFrameFromArrays(EmCDSEventDataInSCAndGalFra
     def jd2(self) -> Iterable[float]:
         return self._jd2
 
-class TimeTagEmCDSEventDataInSCAndGalFrameFromDC3Fits(TimeTagEmCDSEventDataInSCAndGalFrameFromArrays):
+class TimeTagEmCDSEventDataInSCAndGalFrameFromFile(TimeTagEmCDSEventDataInSCAndGalFrameFromArrays):
+    """Read HEASARC or legacy event files with :meth:`UnBinnedData.open`."""
 
     def __init__(self, data_path: Union[Path, List[Path]],
                  selection:EventSelectorInterface = None):
 
-        data = _load_dc3_columns(data_path, extra_columns=['Psi galactic', 'Chi galactic'])
+        data = _load_event_columns(data_path, extra_columns=['Psi galactic', 'Chi galactic'])
 
         time = Time(data['TimeTags'], format='unix')
         energy = data['Energies']
@@ -902,4 +886,42 @@ class TimeTagEmCDSEventDataInSCAndGalFrameFromDC3Fits(TimeTagEmCDSEventDataInSCA
         chi_gal = data['Chi galactic']
 
         # Psi is colatitude (latitude complementary angle)
-        super().__init__(time.jd1, time.jd2, energy, chi_local, np.pi / 2 - psi_local, np.deg2rad(chi_gal), np.deg2rad(psi_gal), phi, selection = selection)
+        super().__init__(time.jd1, time.jd2, energy, chi_local, np.pi / 2 - psi_local,
+                         np.deg2rad(chi_gal), np.deg2rad(psi_gal), phi,
+                         event_id=data.get('EventID'), selection=selection)
+
+
+class TimeTagEmCDSEventDataInSCFrameFromDC3Fits(TimeTagEmCDSEventDataInSCFrameFromFile):
+    """Deprecated name for :class:`TimeTagEmCDSEventDataInSCFrameFromFile`."""
+
+    def __init__(self, data_path, selection=None):
+        warnings.warn(
+            "TimeTagEmCDSEventDataInSCFrameFromDC3Fits is deprecated. "
+            "Use TimeTagEmCDSEventDataInSCFrameFromFile.",
+            DeprecationWarning, stacklevel=2,
+        )
+        super().__init__(data_path, selection=selection)
+
+
+class TimeTagEmCDSDistanceEventDataInSCFrameFromDC3Fits(TimeTagEmCDSDistanceEventDataInSCFrameFromFile):
+    """Deprecated name for :class:`TimeTagEmCDSDistanceEventDataInSCFrameFromFile`."""
+
+    def __init__(self, data_path, selection=None):
+        warnings.warn(
+            "TimeTagEmCDSDistanceEventDataInSCFrameFromDC3Fits is deprecated. "
+            "Use TimeTagEmCDSDistanceEventDataInSCFrameFromFile.",
+            DeprecationWarning, stacklevel=2,
+        )
+        super().__init__(data_path, selection=selection)
+
+
+class TimeTagEmCDSEventDataInSCAndGalFrameFromDC3Fits(TimeTagEmCDSEventDataInSCAndGalFrameFromFile):
+    """Deprecated name for :class:`TimeTagEmCDSEventDataInSCAndGalFrameFromFile`."""
+
+    def __init__(self, data_path, selection=None):
+        warnings.warn(
+            "TimeTagEmCDSEventDataInSCAndGalFrameFromDC3Fits is deprecated. "
+            "Use TimeTagEmCDSEventDataInSCAndGalFrameFromFile.",
+            DeprecationWarning, stacklevel=2,
+        )
+        super().__init__(data_path, selection=selection)

@@ -1,15 +1,18 @@
 from pathlib import Path
 
 import numpy as np
+import h5py as h5
 
 import astropy.units as u
 from astropy.coordinates import SkyCoord
+from astropy.io import fits
 
 from mhealpy import HealpixBase
 
 from histpy import Axes
 
 from .DetectorResponse import DetectorResponse
+from ._fits import response_axes
 from .PointSourceResponse import PointSourceResponse
 
 class GalacticResponse(HealpixBase):
@@ -32,11 +35,8 @@ class GalacticResponse(HealpixBase):
     @classmethod
     def open(cls, filename, dtype=None):
         """
-        Load a galactic-frame response from a specified path.  The
-        response is stored as a standard Histogram; we selectively
-        load enough information to retrieve slices for individual
-        source directions from the file as needed, rather than loading
-        the whole response.
+        Open a HEASARC preconvolved FITS or HDF5 Galactic response.
+        Response slices for individual source directions are read on demand.
 
         Parameters
         ----------
@@ -48,11 +48,33 @@ class GalacticResponse(HealpixBase):
 
         """
 
-        import h5py as h5
-
         filename = Path(filename)
+        if h5.is_hdf5(filename):
+            return cls._open_h5(filename, dtype)
+        return cls._open_fits(filename, dtype)
 
+    @classmethod
+    def _open_fits(cls, filename, dtype=None):
+        hdus = fits.open(filename)
+        try:
+            new = cls(filename)
+            new._file = hdus
+            new._filename = filename
+            new._axes = response_axes(hdus, expected_frame='galactic')
+            new._unit = u.Unit(hdus[0].header['BUNIT'])
+            new._contents = hdus[0].section
+            if dtype is None:
+                dtype = np.asarray(new._contents[(0,) * new._axes.ndim]).dtype
+            new._init_axes(dtype)
+            return new
+        except Exception:
+            hdus.close()
+            raise
+
+    @classmethod
+    def _open_h5(cls, filename, dtype=None):
         new = cls(filename)
+        new._filename = filename
 
         new._file = h5.File(filename, mode='r')
 
@@ -61,24 +83,16 @@ class GalacticResponse(HealpixBase):
         if new._axes[0].label != "NuLambda":
             raise RuntimeError("Galactic response must have NuLambda as its first dimension")
 
-        # axes minus NuLambda -- used for getting pixel slices for PSRs
-        new._rest_axes = new._axes[1:]
-
         new._unit = u.Unit(new._file['hist'].attrs['unit'])
-
-        # Init HealpixMap (galactic coordinates, main axis)
-        HealpixBase.__init__(new,
-                             base=new._axes['NuLambda'],
-                             coordsys="galactic")
-
         new._contents = new._file['hist/contents']
-
-        # dummy effective area correction; "counts" in Histogram
-        # have already had the effective area correction applied.
-        dtype = new._contents.dtype if dtype is None else dtype
-        new._eff_area = np.ones(new._axes["Ei"].nbins, dtype=dtype)
-
+        new._init_axes(new._contents.dtype if dtype is None else dtype)
         return new
+
+    def _init_axes(self, dtype):
+        self._rest_axes = self._axes[1:]
+        HealpixBase.__init__(self, base=self._axes['NuLambda'], coordsys='galactic')
+        # Response values on disk already include the area and exposure.
+        self._eff_area = np.ones(self._axes['Ei'].nbins, dtype=dtype)
 
     @property
     def ndim(self):
@@ -188,7 +202,7 @@ class GalacticResponse(HealpixBase):
 
         """
 
-        data = np.array(self._contents, dtype=self.dtype)
+        data = self._contents[:].astype(self.dtype, copy=False)
 
         return DetectorResponse(self._axes,
                                 contents = data,
@@ -197,7 +211,7 @@ class GalacticResponse(HealpixBase):
 
     def close(self):
         """
-        Close the HDF5 file containing the response
+        Close the file containing the response
         """
 
         self._file.close()
@@ -226,12 +240,12 @@ class GalacticResponse(HealpixBase):
         :py:class:`~pathlib.Path`
         """
 
-        return Path(self._file.filename)
+        return self._filename
 
     def get_counts(self, pix, em_slice=None):
         """
         Get count data for a given NuLambda pixel from the underlying
-        HDF5 file.  Optionally return only a given slice along the Em
+        file. Optionally return only a given slice along the Em
         axis.  Note that the counts have already been multiplied by
         the effective area.
 
