@@ -178,10 +178,10 @@ class ContinuumEstimationInterp:
 
         return
 
-    def evaluate_inpainting_accuracy(self, true_bg, estimated_bg, prefix="eval", show_plots=False):
+    def evaluate_inpainting_accuracy(self, true_bg, estimated_bg, prefix="eval",
+                                     show_plots=False, *, masked_cells):
 
-        """Evaluates accuracy of inpainted maps by making series of
-        comparison plots, which are saved to file and can also be shown.
+        """Compare the true and estimated background in the inpainted cells.
 
         Parameters
         ---------
@@ -193,7 +193,25 @@ class ContinuumEstimationInterp:
             Prefix of saved plots.
         show_plots : bool
             Option to show plots (default is False).
+        masked_cells : ndarray of bool
+            True for cells replaced by inpainting, in Em, Phi, PsiChi order.
         """
+
+        masked_cells = np.asarray(masked_cells)
+        true_counts = true_bg.to_dense(copy=False).contents
+        estimated_counts = estimated_bg.to_dense(copy=False).contents
+        if (masked_cells.dtype != bool or masked_cells.shape != true_counts.shape
+                or estimated_counts.shape != true_counts.shape):
+            raise ValueError("Expected a boolean source mask matching both histogram shapes.")
+        if not masked_cells.any():
+            raise ValueError("The source mask contains no cells to evaluate.")
+
+        true_bg = Histogram(true_bg.axes, contents=np.where(masked_cells, true_counts, 0))
+        estimated_bg = Histogram(estimated_bg.axes, contents=np.where(masked_cells, estimated_counts, 0))
+
+        def fractional_difference(truth, estimate):
+            return np.divide(estimate - truth, truth,
+                             out=np.full(truth.shape, np.nan), where=truth != 0)
 
         # Compare projection onto measured energy axis:
         energy = true_bg.axes['Em'].centers
@@ -209,9 +227,8 @@ class ContinuumEstimationInterp:
         plt.errorbar(energy, est_plot, xerr=energy_err, color="cornflowerblue", ls="", marker="s", label="_nolabel_")
 
         plt.xlabel("Em [keV]", fontsize=12)
-        plt.ylabel("Counts", fontsize=12)
+        plt.ylabel("Counts in masked cells", fontsize=12)
         plt.xlim(1e2, 1e4)
-        plt.ylim(1e5, 1e9)
         plt.legend(loc=1, frameon=False)
         if show_plots == True:
             plt.show()
@@ -219,13 +236,13 @@ class ContinuumEstimationInterp:
         plt.close()
 
         # Plot fractional difference:
-        diff = (est_plot - true_plot) / true_plot
+        diff = fractional_difference(true_plot, est_plot)
 
         plt.semilogx(energy, diff, ls="", marker="o", color="black")
         plt.errorbar(energy, diff, xerr=energy_err, ls="", marker="o", color="black")
 
         plt.xlabel("Em [keV]", fontsize=12)
-        plt.ylabel("(estmated - true)/true", fontsize=12)
+        plt.ylabel("(estimated - true)/true", fontsize=12)
         plt.xlim(1e2, 1e4)
         if show_plots == True:
             plt.show()
@@ -249,9 +266,8 @@ class ContinuumEstimationInterp:
         plt.errorbar(phi, est_plot, xerr=phi_err, color="cornflowerblue", ls="", marker="s", label="_nolabel_")
 
         plt.xlabel("Phi [deg]", fontsize=12)
-        plt.ylabel("Counts", fontsize=12)
+        plt.ylabel("Counts in masked cells", fontsize=12)
         plt.xlim(0, 200)
-        plt.ylim(1e5, 1e9)
         plt.legend(loc=1, frameon=False)
         if show_plots == True:
             plt.show()
@@ -259,13 +275,13 @@ class ContinuumEstimationInterp:
         plt.close()
 
         # Plot fractional difference:
-        diff = (est_plot - true_plot) / true_plot
+        diff = fractional_difference(true_plot, est_plot)
 
         plt.plot(phi, diff, ls="", marker="o", color="black")
         plt.errorbar(phi, diff, xerr=phi_err, ls="", marker="o", color="black")
 
         plt.xlabel("Phi [deg]", fontsize=12)
-        plt.ylabel("(estmated - true)/true", fontsize=12)
+        plt.ylabel("(estimated - true)/true", fontsize=12)
         plt.xlim(0, 200)
         if show_plots == True:
             plt.show()
@@ -295,8 +311,9 @@ class ContinuumEstimationInterp:
         plt.close()
 
         # Calculate percent diff:
-        diff = (est_plot - true_plot) / true_plot
-        diff_plot_map = HealpixMap(base=HealpixBase(npix=diff.nbins), data=diff.to_dense(copy=False).contents)
+        diff = fractional_difference(true_plot.to_dense(copy=False).contents,
+                                     est_plot.to_dense(copy=False).contents)
+        diff_plot_map = HealpixMap(base=HealpixBase(npix=true_plot.nbins), data=diff)
         plot, ax = diff_plot_map.plot('mollview', **{"cmap": "bwr", "vmin": -0.3, "vmax": 0.3})
         plt.title("Comparison")
         if show_plots == True:
@@ -305,8 +322,7 @@ class ContinuumEstimationInterp:
         plt.close()
 
         # save data:
-        array = diff.to_dense(copy=False).contents
-        self.write_csv(np.arange(array.shape[0]), array, "psichi_diff", x_label="psichi", y_label="diff")
+        self.write_csv(np.arange(diff.size), diff, "psichi_diff", x_label="psichi", y_label="diff")
 
         logger.info(f"Accuracy plots saved with prefix '{prefix}_...'")
 
@@ -419,10 +435,14 @@ class ContinuumEstimationInterp:
         if evaluate_only is True:
             if not background_model or not inpainted_file:
                 raise ValueError("--evaluate-only requires --background_model and --inpainted-file")
-            true_hist = Histogram.open(background_model)
-            inpainted_hist = Histogram.open(inpainted_file)
-            self.evaluate_inpainting_accuracy(true_hist,
-                                              inpainted_hist, prefix=prefix, show_plots=show_plots)
+            true_hist, _ = self.load_projected_model(background_model)
+            inpainted_hist, _ = self.load_projected_model(inpainted_file)
+            _, psr_map = self.load_projected_psr(psr_file)
+            mask_map = self.mask_from_cumdist_vectorized(psr_map, containment=containment)
+            self.evaluate_inpainting_accuracy(
+                true_hist, inpainted_hist, prefix=prefix, show_plots=show_plots,
+                masked_cells=mask_map == 0,
+            )
             return
 
         if evaluate and background_model is None:
@@ -514,7 +534,10 @@ class ContinuumEstimationInterp:
         # Inline evaluation:
         if evaluate:
             inpainted_hist = Histogram(input_data_proj.axes, contents=self.inpainted_maps, sparse=True)
-            self.evaluate_inpainting_accuracy(model_proj, inpainted_hist, prefix=prefix, show_plots=show_plots)
+            self.evaluate_inpainting_accuracy(
+                model_proj, inpainted_hist, prefix=prefix, show_plots=show_plots,
+                masked_cells=mask_map == 0,
+            )
 
         end_time = time.time()
         logger.info(f"Total time elapsed: {end_time - start_time:.2f} seconds")

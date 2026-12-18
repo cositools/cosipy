@@ -106,6 +106,14 @@ def test_continuum_background_estimation_nn(tmp_path,monkeypatch):
     input_data = test_data.path / "crab_bkg_binned_data_for_continuum_bg_testing.hdf5"
     psr_file = test_data.path / "test_precomputed_response.h5"
 
+    # The precomputed response fixture has finer Em and Phi bins than this input.
+    # Use a matching response grid so the evaluation compares corresponding cells.
+    input_hist, input_counts = instance.load_projected_data(input_data)
+    response_counts = np.ones_like(input_counts)
+    response_counts[..., 0] = 8
+    monkeypatch.setattr(instance, "load_projected_psr",
+                        lambda _: (input_hist, response_counts))
+
     instance.estimate_bg(input_data, psr_file, background_model=None,
             training_mode="self", containment=0.6, epochs=1, model_type="gcn",
             nn_model="new", nn_model_file=None, nn_model_savename="inpainting_nn_model",
@@ -130,3 +138,29 @@ def test_continuum_background_estimation_nn(tmp_path,monkeypatch):
         training_mode="hybrid", containment=0.6, epochs=1, em_bin=1, phi_bin=1)
 
     instance.plot_training_loss("inpainting_nn_model_training_loss.npy",1,"training_loss",show_plot=False)
+
+
+def test_inpainting_accuracy_uses_only_masked_cells(tmp_path, monkeypatch):
+    from histpy import Axis, HealpixAxis, Histogram
+
+    axes = [Axis([100, 200, 400], label="Em"),
+            Axis([0, 10, 20], label="Phi"),
+            HealpixAxis(nside=1, scheme="ring", label="PsiChi")]
+    truth = np.full((2, 2, 12), 1000.0)
+    estimate = np.full_like(truth, 4000.0)
+    masked = np.zeros_like(truth, dtype=bool)
+    masked[0, 1, 3] = True
+    estimate[0, 1, 3] = 1250.0
+    estimator = ContinuumEstimationInterp()
+    reports = {}
+    monkeypatch.setattr(estimator, "write_csv",
+                        lambda x, y, name, **kwargs: reports.update({name: y}))
+    estimator.evaluate_inpainting_accuracy(
+        Histogram(axes, contents=truth), Histogram(axes, contents=estimate),
+        prefix=str(tmp_path / "eval"), masked_cells=masked,
+    )
+
+    np.testing.assert_allclose(reports["Em_diff"], [0.25, np.nan])
+    np.testing.assert_allclose(reports["phi_diff"], [np.nan, 0.25])
+    assert reports["psichi_diff"][3] == pytest.approx(0.25)
+    assert np.isfinite(reports["psichi_diff"]).sum() == 1

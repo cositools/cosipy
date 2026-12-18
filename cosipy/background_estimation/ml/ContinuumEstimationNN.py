@@ -527,10 +527,14 @@ class ContinuumEstimationNN(ContinuumEstimationInterp):
         if evaluate_only == True:
             if not background_model or not inpainted_file:
                 raise ValueError("--evaluate-only requires --background_model and --inpainted-file")
-            true_hist = Histogram.open(background_model)
-            inpainted_hist = Histogram.open(inpainted_file)
-            self.evaluate_inpainting_accuracy(true_hist, 
-                    inpainted_hist, prefix=prefix, show_plots=show_plots)
+            true_hist, _ = self.load_projected_model(background_model)
+            inpainted_hist, _ = self.load_projected_model(inpainted_file)
+            _, psr_map = self.load_projected_psr(psr_file)
+            mask_map = self.mask_from_cumdist_vectorized(psr_map, containment=containment)
+            self.evaluate_inpainting_accuracy(
+                true_hist, inpainted_hist, prefix=prefix, show_plots=show_plots,
+                masked_cells=mask_map == 0,
+            )
         
             return
 
@@ -577,7 +581,10 @@ class ContinuumEstimationNN(ContinuumEstimationInterp):
         # Inline evaluation
         if evaluate:
             inpainted_hist = Histogram(input_data_proj.axes, contents=self.inpainted_maps, sparse=True)
-            self.evaluate_inpainting_accuracy(model_proj, inpainted_hist, prefix=prefix, show_plots=show_plots)
+            self.evaluate_inpainting_accuracy(
+                model_proj, inpainted_hist, prefix=prefix, show_plots=show_plots,
+                masked_cells=mask_map == 0,
+            )
 
         end_time = time.time()
         logger.info(f"Total time elapsed: {end_time - start_time:.2f} seconds")
