@@ -154,13 +154,34 @@ tutorials:
 
     spectral_fit_crab:
       notebook: spectral_fits/continuum_fit/crab/SpectralFit_Crab.ipynb
+      ancillary_files:
+        - spectral_fits/continuum_fit/crab/background.yaml
+        - spectral_fits/continuum_fit/crab/crab.yaml
       wasabi_files:
-        COSI-SMEX/DC5/Data/HEASARC/L2_Files/universe_1/cs20280301_mock_universe_1_gct_l2.fits:
-          checksum: d53bc756e7091cf5cb51ce8747f09b8f
-        COSI-SMEX/DC5/Data/HEASARC/Spacecraft_Files/15_second/cs20280301_15sbin_spacecraft.fits:
-          checksum: a1be0111ae3d4fff3f3388343df63d77
-        COSI-SMEX/DC5/Data/HEASARC/Background_Models/hdf5_files/simple_smooth_BG_model/Simple_Smooth_BGs.zip:
-          checksum: 3aa0273edac7ad2e10e9a9ec7df877d7
+        COSI-SMEX/DC4/Data/Responses/ResponseContinuum.o3.e100_10000.b10log.s10396905069491.m2284.filtered.nonsparse.binnedimaging.imagingresponse.h5:
+          checksum: 7121f094be50e7bfe9b31e53015b0e85
+        COSI-SMEX/DC4/Data/Orientation/DC4_final_530km_3_month_with_slew_15sbins_GalacticEarth_SAA.fits:
+          checksum: ca94ff1d7a73c1f41479aaf598807673
+        COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/crab_standard_3months_binned_data_filtered_with_SAAcut.fits.gz.hdf5:
+          checksum: 405862396dea2be79d7892d6d5bb50d8
+        COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/PrimaryProtons_WithDetCstbinned_data_filtered_with_SAAcut.hdf5:
+          checksum: 7597f04210e59340a0888c66fc5cbc63
+        COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/PrimaryAlphas_WithDetCstbinned_data_filtered_with_SAAcut.hdf5:
+          checksum: 76a68da730622851b8e1c749248c3b40
+        COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/AlbedoPhotons_WithDetCstbinned_data_filtered_with_SAAcut.hdf5:
+          checksum: 76c58361d2c9b43b66ef2e41c18939c4
+        COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/AlbedoNeutrons_WithDetCstbinned_data_filtered_with_SAAcut.hdf5:
+          checksum: 8f3cb418c637b839665a4fcbd000d2eb
+        COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/CosmicPhotons_3months_binned_data_filtered_with_SAAcut.hdf5:
+          checksum: 93c4619b383572d318328e6380e35a70
+        COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/GalTotal_SA100_F98_3months_binned_data_filtered_with_SAAcut.hdf5:
+          checksum: d0415d4d04b040af47f23f5d08cb7d64
+        COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/SecondaryPositrons_3months_binned_data_filtered_with_SAAcut.hdf5:
+          checksum: 5fec2212dcdbb4c43c3ac02f02524f68
+        COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/SecondaryProtons_WithDetCstbinned_data_filtered_with_SAAcut.fits.gz.hdf5:
+          checksum: 78aefa46707c98563294a898a62845c1
+        COSI-SMEX/cosipy_tutorials/crab_spectral_fit_galactic_frame/SAA_3months_unbinned_data_filtered_with_SAAcut_statreduced_akaHEPD01result.hdf5:
+          checksum: fc69fbbfd94cd595f57a8b11fc721169
 
     extended_source:
       notebook: spectral_fits/extended_source_fit/diffuse_511_spectral_fit.ipynb
