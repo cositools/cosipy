@@ -3,6 +3,7 @@
 ###
 
 import numpy as np
+import pytest
 
 from astromodels import (
     Constant,
@@ -233,3 +234,40 @@ def test_binned_sed_integral():
     v_q = get_integral_values(spectrum, x, force_quad=True)
 
     assert np.allclose(v, v_q, rtol=1e-8, atol=1e-14)
+
+
+@pytest.mark.parametrize("index", [0., 1., 2.])
+def test_cutoff_powerlaw_nonnegative_integer_index(index):
+    from scipy.integrate import quad
+
+    edges = np.geomspace(100., 10000., 11)
+    spectrum = Cutoff_powerlaw(K=2e-5, piv=200., index=index, xc=400.)
+    expected = [quad(lambda energy: 2e-5 * (energy / 200.)**index * np.exp(-energy / 400.),
+                     lo, hi, epsabs=1e-16, epsrel=1e-12)[0]
+                for lo, hi in zip(edges[:-1], edges[1:])]
+    np.testing.assert_allclose(get_integral_values(spectrum, edges), expected,
+                               rtol=1e-10, atol=1e-16)
+
+
+def test_additive_spectrum_retains_narrow_line():
+    edges = np.array([100., 400., 630., 1000.])
+    continuum = Powerlaw(K=2e-5, piv=100., index=-2.)
+    line = Gaussian(F=.007, mu=511., sigma=.001)
+    # Integrate E^-2 explicitly; the narrow line is entirely in the middle bin.
+    expected = 2e-5 * 100.**2 * (1. / edges[:-1] - 1. / edges[1:])
+    expected[1] += .007
+    np.testing.assert_allclose(get_integral_values(continuum + line, edges), expected,
+                               rtol=1e-13, atol=0.)
+
+
+@pytest.mark.parametrize("scalar_first", [False, True])
+def test_additive_constant_and_nested_spectra(scalar_first):
+    edges = np.array([100., 400., 630., 1000.])
+    continuum = Powerlaw(K=2e-5, piv=100., index=-2.)
+    line = Gaussian(F=.007, mu=511., sigma=.001)
+    composite = continuum + line
+    composite = 2. + composite if scalar_first else composite + 2.
+    expected = 2. * np.diff(edges) + 2e-5 * 100.**2 * (1. / edges[:-1] - 1. / edges[1:])
+    expected[1] += .007
+    np.testing.assert_allclose(get_integral_values(composite, edges), expected,
+                               rtol=1e-13, atol=0.)
