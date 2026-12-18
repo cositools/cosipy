@@ -100,16 +100,15 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
         primary_hdu.header['HDUCLAS1'] = 'RESPONSE'
         primary_hdu.header['HDUCLAS2'] = 'RSP_MATRIX'
         primary_hdu.header['HDUCLAS3'] = 'FULL'
-        primary_hdu.header['CTYPE1'] = 'PsiChi' 
-        #primary_hdu.header['CSYS1'] =  'ALTAZ'
-        primary_hdu.header['CTYPE2'] = 'Phi' 
-        primary_hdu.header['CUNIT2'] = 'deg'
-        primary_hdu.header['CTYPE3'] = 'Em' 
-        primary_hdu.header['CUNIT3'] = 'keV'
-        primary_hdu.header['CTYPE4'] = 'Ei' 
-        primary_hdu.header['CUNIT4'] = 'keV'
-        primary_hdu.header['CTYPE5'] = 'NuLambda' 
-        #primary_hdu.header['CSYS5'] = 'ALTAZ'
+        # image axis keywords: FITS axis n is numpy axis ndim-n, so CTYPE1 is the last axis.
+        # CTYPE is the axis label, matching the axis extension names (EXTNAME).
+        # CSYS is the HEALPix axis's coordinate frame (e.g. 'spacecraftframe').
+        for n, a in enumerate(reversed(rh5.axes), start=1):
+            primary_hdu.header[f'CTYPE{n}'] = (a.label, f'Label of image axis {n}')
+            if a.unit is not None:
+                primary_hdu.header[f'CUNIT{n}'] = (a.unit.to_string(), f'Physical unit of image axis {n}')
+            if isinstance(a, HealpixAxis) and a.coordsys is not None:
+                primary_hdu.header[f'CSYS{n}'] = (a.coordsys.name, 'Coordinate frame')
         # HEALPix specific parameters
         primary_hdu.header['PIXTYPE'] = 'HEALPIX'
         nside = rh5._axes[0].nside
@@ -312,20 +311,15 @@ def create_response_fits(counts, hdr, axes, eff_area, filename='response.fits', 
     primary_hdu.header['HDUCLAS2'] = 'RSP_MATRIX'
     primary_hdu.header['HDUCLAS3'] = 'FULL'
     
-    primary_hdu.header['CTYPE1'] = 'PsiChi' 
-    #primary_hdu.header['CSYS1'] =  'CELESTIAL'
-    
-    primary_hdu.header['CTYPE2'] = 'Phi' 
-    primary_hdu.header['CUNIT2'] = 'deg'
-
-    primary_hdu.header['CTYPE3'] = 'Em' 
-    primary_hdu.header['CUNIT3'] = 'keV'
-
-    primary_hdu.header['CTYPE4'] = 'Ei' 
-    primary_hdu.header['CUNIT4'] = 'keV'
-
-    primary_hdu.header['CTYPE5'] = 'NuLambda' 
-    #primary_hdu.header['CSYS5'] = 'CELESTIAL'
+    # image axis keywords: FITS axis n is numpy axis ndim-n, so CTYPE1 is the last axis.
+    # CTYPE is the axis label, matching the axis extension names (EXTNAME).
+    # CSYS is the HEALPix axis's coordinate frame (e.g. 'spacecraftframe').
+    for n, a in enumerate(reversed(axes), start=1):
+        primary_hdu.header[f'CTYPE{n}'] = (a.label, f'Label of image axis {n}')
+        if a.unit is not None:
+            primary_hdu.header[f'CUNIT{n}'] = (a.unit.to_string(), f'Physical unit of image axis {n}')
+        if isinstance(a, HealpixAxis) and a.coordsys is not None:
+            primary_hdu.header[f'CSYS{n}'] = (a.coordsys.name, 'Coordinate frame')
     
     # HEALPix specific parameters
     primary_hdu.header['PIXTYPE'] = 'HEALPIX'
