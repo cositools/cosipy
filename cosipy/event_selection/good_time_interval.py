@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import astropy.units as u
 
@@ -220,6 +222,12 @@ class GoodTimeInterval():
             gti = hdus['GTI']
             header = gti.header
             if 'TIMEFORMAT' in header:
+                # Backward compatibility for standalone cosipy GTI tables.
+                warnings.warn(
+                    "The legacy cosipy FITS GTI format with TIMEFORMAT is deprecated. "
+                    "Use a HEASARC GTI table with a mission time reference.",
+                    DeprecationWarning, stacklevel=2,
+                )
                 scale = header['TIMESYS'].lower()
                 time_format = header['TIMEFORMAT'].lower()
                 starts = Time(gti.data['TSTART'], format=time_format, scale=scale)

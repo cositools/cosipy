@@ -1,5 +1,4 @@
 from pathlib import Path
-import warnings
 
 import numpy as np
 
@@ -49,7 +48,7 @@ class FullDetectorResponse(HealpixBase):
     def open(cls, filename, dtype=None, pa_convention=None, cache_size=None):
 
         """
-        Open a HEASARC FITS or legacy HDF5 detector response.
+        Open a HEASARC FITS or HDF5 detector response.
 
         Parameters
         ----------
@@ -71,10 +70,6 @@ class FullDetectorResponse(HealpixBase):
 
         filename = Path(filename)
         if h5.is_hdf5(filename):
-            warnings.warn(
-                "The legacy HDF5 detector response format is deprecated. Use HEASARC response FITS.",
-                DeprecationWarning, stacklevel=2,
-            )
             return cls._open_h5(filename, dtype, pa_convention, cache_size)
         return cls._open_fits(filename, dtype, pa_convention)
 

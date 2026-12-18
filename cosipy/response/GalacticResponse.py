@@ -1,5 +1,4 @@
 from pathlib import Path
-import warnings
 
 import numpy as np
 import h5py as h5
@@ -36,7 +35,7 @@ class GalacticResponse(HealpixBase):
     @classmethod
     def open(cls, filename, dtype=None):
         """
-        Open a HEASARC preconvolved FITS or legacy HDF5 Galactic response.
+        Open a HEASARC preconvolved FITS or HDF5 Galactic response.
         Response slices for individual source directions are read on demand.
 
         Parameters
@@ -51,10 +50,6 @@ class GalacticResponse(HealpixBase):
 
         filename = Path(filename)
         if h5.is_hdf5(filename):
-            warnings.warn(
-                "The legacy HDF5 Galactic response format is deprecated. Use HEASARC response FITS.",
-                DeprecationWarning, stacklevel=2,
-            )
             return cls._open_h5(filename, dtype)
         return cls._open_fits(filename, dtype)
 

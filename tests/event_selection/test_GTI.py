@@ -128,7 +128,8 @@ def test_GTI(tmp_path):
 
     # save file
     gti.save_as_fits(tmp_path / 'gti.fits')
-    gti_from_fits = GoodTimeInterval.from_fits(tmp_path / 'gti.fits')
+    with pytest.warns(DeprecationWarning, match='FITS GTI format with TIMEFORMAT is deprecated'):
+        gti_from_fits = GoodTimeInterval.from_fits(tmp_path / 'gti.fits')
 
     # FITS serialization should preserve the GTI boundaries exactly.
     assert np.all(tstarts == gti_from_fits.tstart_list)

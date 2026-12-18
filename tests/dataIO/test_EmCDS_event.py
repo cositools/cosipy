@@ -149,7 +149,8 @@ def test_from_dc3_fits_with_and_without_distance(tmp_path):
 
     # Distance-aware loader: events should come back time-sorted (10,20,30)
     # and concatenated across both files, carrying the Distance column.
-    data = TimeTagEmCDSDistanceEventDataInSCFrameFromDC3Fits([file1, file2])
+    with pytest.warns(DeprecationWarning, match="TimeTagEmCDSDistanceEventDataInSCFrameFromDC3Fits is deprecated"):
+        data = TimeTagEmCDSDistanceEventDataInSCFrameFromDC3Fits([file1, file2])
 
     assert data.nevents == 3
     assert np.allclose(data.energy_keV, [100., 200., 300.])
@@ -165,7 +166,8 @@ def test_from_dc3_fits_with_and_without_distance(tmp_path):
     for path, data in files_data_no_distance.items():
         Table(data).write(path, overwrite=True)
 
-    data_no_distance = TimeTagEmCDSEventDataInSCFrameFromDC3Fits([file1, file2])
+    with pytest.warns(DeprecationWarning, match="TimeTagEmCDSEventDataInSCFrameFromDC3Fits is deprecated"):
+        data_no_distance = TimeTagEmCDSEventDataInSCFrameFromDC3Fits([file1, file2])
 
     assert data_no_distance.nevents == 3
     assert np.allclose(data_no_distance.energy_keV, [100., 200., 300.])

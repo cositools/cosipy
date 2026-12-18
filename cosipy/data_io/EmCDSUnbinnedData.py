@@ -1,4 +1,5 @@
 from pathlib import Path
+import warnings
 from typing import Iterable, Iterator, Optional, Union, List
 
 import numpy as np
@@ -890,7 +891,37 @@ class TimeTagEmCDSEventDataInSCAndGalFrameFromFile(TimeTagEmCDSEventDataInSCAndG
                          event_id=data.get('EventID'), selection=selection)
 
 
-# Preserve the public names used by analyses written for DC3.
-TimeTagEmCDSEventDataInSCFrameFromDC3Fits = TimeTagEmCDSEventDataInSCFrameFromFile
-TimeTagEmCDSDistanceEventDataInSCFrameFromDC3Fits = TimeTagEmCDSDistanceEventDataInSCFrameFromFile
-TimeTagEmCDSEventDataInSCAndGalFrameFromDC3Fits = TimeTagEmCDSEventDataInSCAndGalFrameFromFile
+class TimeTagEmCDSEventDataInSCFrameFromDC3Fits(TimeTagEmCDSEventDataInSCFrameFromFile):
+    """Deprecated name for :class:`TimeTagEmCDSEventDataInSCFrameFromFile`."""
+
+    def __init__(self, data_path, selection=None):
+        warnings.warn(
+            "TimeTagEmCDSEventDataInSCFrameFromDC3Fits is deprecated. "
+            "Use TimeTagEmCDSEventDataInSCFrameFromFile.",
+            DeprecationWarning, stacklevel=2,
+        )
+        super().__init__(data_path, selection=selection)
+
+
+class TimeTagEmCDSDistanceEventDataInSCFrameFromDC3Fits(TimeTagEmCDSDistanceEventDataInSCFrameFromFile):
+    """Deprecated name for :class:`TimeTagEmCDSDistanceEventDataInSCFrameFromFile`."""
+
+    def __init__(self, data_path, selection=None):
+        warnings.warn(
+            "TimeTagEmCDSDistanceEventDataInSCFrameFromDC3Fits is deprecated. "
+            "Use TimeTagEmCDSDistanceEventDataInSCFrameFromFile.",
+            DeprecationWarning, stacklevel=2,
+        )
+        super().__init__(data_path, selection=selection)
+
+
+class TimeTagEmCDSEventDataInSCAndGalFrameFromDC3Fits(TimeTagEmCDSEventDataInSCAndGalFrameFromFile):
+    """Deprecated name for :class:`TimeTagEmCDSEventDataInSCAndGalFrameFromFile`."""
+
+    def __init__(self, data_path, selection=None):
+        warnings.warn(
+            "TimeTagEmCDSEventDataInSCAndGalFrameFromDC3Fits is deprecated. "
+            "Use TimeTagEmCDSEventDataInSCAndGalFrameFromFile.",
+            DeprecationWarning, stacklevel=2,
+        )
+        super().__init__(data_path, selection=selection)
