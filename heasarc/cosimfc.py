@@ -79,6 +79,19 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
         #ndummy_data = np.zeros((1,) * len(shape), dtype=dtype)
         #print(f'Size of dummy_data for FITS file = {len(shape)}')
         primary_hdu.data = dset
+        # same primary keywords as create_response_fits: rebuild the .rsp header values that
+        # RspConverter parses, from the .rsp headers kept in the hdf5 file
+        rsp_headers = rh5.headers
+        norm, *norm_params = rsp_headers['SP'].split()
+        hdr = {'nevents_sim': int(rsp_headers['TS']),
+               'area_sim': float(rsp_headers['SA']),
+               'norm': norm,
+               'norm_params': RspConverter()._validate_norm_params(norm, norm_params),
+               'nbins': int(np.prod(shape)),
+               'pa_convention': None if rh5.pa_convention is None else rh5.pa_convention.registered_name,
+               'headers': rsp_headers}
+        for key, value in convert_hdr2fits(hdr).items():
+            primary_hdu.header[key] = value
         # Create primary HEADER keywords
         primary_hdu.header['TELESCOP'] = ('COSI', 'Name of Observatory')
         primary_hdu.header['INSTRUME'] = ('GCT', 'Germanium Compton Telescope')
@@ -115,8 +128,6 @@ def convert_h5_to_fits(h5_path, fits_path, h5_dataset_name='COUNTS',  chunk_size
         primary_hdu.header['ORDERING'] = (rh5._axes[0].scheme,'HEALPix ordering scheme')
         primary_hdu.header['NSIDE'] = nside
         primary_hdu.header['NPIX'] = 12*nside**2  # 12 * NSIDE**2
-        if rh5.pa_convention is not None:
-            primary_hdu.header['PACONV'] = (rh5.pa_convention.registered_name, 'Polarization angle reference convention')
         primary_hdu.header['DATE'] = (Time.now().fits, 'File creation date')        # Write header and data
         primary_hdu.writeto(fits_path, overwrite=overwrite)
 
@@ -240,15 +251,15 @@ def rsp2fits(drmdir = '/home/idies/workspace/Temporary/cositesting/scratch/cosi/
     r = RspConverter()
     # open .rsp format (i.e. ascii formatted response from megalib) as an RspConverter object 
     rspfile =os.path.join(drmdir, rspname)
-    f = r._open_rsp(rspfile,'r')
-    # get axs, hdr, axis order
-    axes, hdr, fd_axis_order = r._read_response_header(f)
-    # get effective area
-    eff_area = r._get_eff_area_correction(axes, hdr)
-    # get counts
-    nbins = hdr["nbins"]
-    elt_type = r._get_min_elt_type(rspfile)
-    counts = r._read_counts(f, axes, nbins, elt_type)
+    with r._open_rsp(rspfile,'rt') as f:
+        # get axs, hdr, axis order
+        axes, hdr, fd_axis_order = r._read_response_header(f)
+        # get effective area
+        eff_area = r._get_eff_area_correction(axes, hdr)
+        # get counts
+        nbins = hdr["nbins"]
+        elt_type = r._get_min_elt_type(rspfile)
+        counts = r._read_counts(f, axes, nbins, elt_type)
     # reorder axes
     ax_order = [ ax for ax in fd_axis_order if ax in axes.labels ]
     idx_order = axes.label_to_index(ax_order)
