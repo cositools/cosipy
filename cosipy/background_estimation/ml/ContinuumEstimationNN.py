@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 from histpy import Histogram
 
 from cosipy.background_estimation.ContinuumEstimationInterp import ContinuumEstimationInterp
+from cosipy.background_estimation.self_supervision import sample_self_supervised_mask
 from cosipy.response import DetectorResponse
 from mhealpy import HealpixMap, HealpixBase
 import time
@@ -15,7 +16,6 @@ logger = logging.getLogger(__name__)
 
 import torch
 import torch.nn as nn
-from torch_geometric.data import Data
 from torch_geometric.nn import GCNConv, GraphUNet as PyGGraphUNet
 
 class GCN(nn.Module):
@@ -223,7 +223,16 @@ class ContinuumEstimationNN(ContinuumEstimationInterp):
             Inpainted background map. 
         """
       
-        # Initiate device, either CPU or GPU if available. 
+        if mode not in ("self", "supervised", "hybrid"):
+            raise ValueError("mode must be 'self', 'supervised', or 'hybrid'")
+        if epochs < 1:
+            raise ValueError("epochs must be positive")
+        if mode == "supervised" and model_map is None:
+            raise ValueError("supervised training requires model_map")
+
+        train_self = mode in ("self", "hybrid")
+        train_supervised = mode in ("supervised", "hybrid") and model_map is not None
+
         self.device = self.select_device()
 
         npix = hp.nside2npix(nside)
@@ -275,48 +284,45 @@ class ContinuumEstimationNN(ContinuumEstimationInterp):
                     # advance progress bar:
                     pbar.update(1)
 
-                    y = input_data_map[e, p].reshape(-1)
-                    mask = mask_map[e, p].reshape(-1)
+                    observed = input_data_map[e, p].reshape(-1)
+                    source_keep = mask_map[e, p].reshape(-1) == 1
+                    observed_tensor = torch.as_tensor(
+                        observed, dtype=torch.float32, device=self.device
+                    )
+                    source_hidden = torch.as_tensor(~source_keep, device=self.device)
+                    inference_input = observed_tensor.masked_fill(source_hidden, 0).unsqueeze(1)
 
-                    # Masked input
-                    x = (y * mask).reshape(-1, 1)
-
-                    # Convert to tensors
-                    data = Data(x=torch.tensor(x, dtype=torch.float32).to(self.device),
-                        edge_index=edge_index)
-                    y_tensor = torch.tensor(y, dtype=torch.float32).to(self.device)
-                    mask_tensor = torch.tensor(mask, dtype=torch.float32).to(self.device)
-
-                    target_model = None
-                    if model_map is not None:
-                        target_model = torch.tensor(model_map[e, p], dtype=torch.float32).to(self.device).reshape(-1)
+                    if train_supervised:
+                        target_model = torch.as_tensor(
+                            model_map[e, p], dtype=torch.float32, device=self.device
+                        ).reshape(-1)
+                        masked_target = target_model.masked_fill(~source_hidden, 0)
 
                     # Training loop
                     for epoch in range(epochs):
                         optimizer.zero_grad()
-                        pred = model(data.x, data.edge_index).squeeze()
 
                         loss_total = 0.0
 
-                        # Supervised component
-                        if mode in ['supervised', 'hybrid'] and target_model is not None:
-                            sup_loss = loss_fn(pred * (1 - mask_tensor),
-                                       target_model * (1 - mask_tensor))
-                            loss_total += lambda_sup * sup_loss
+                        if train_supervised:
+                            prediction = model(inference_input, edge_index).reshape(-1)
+                            masked_prediction = prediction.masked_fill(~source_hidden, 0)
+                            loss_total += lambda_sup * loss_fn(masked_prediction, masked_target)
 
-                        # Self-supervised component
-                        if mode in ['self', 'hybrid']:
-                            unmasked_idx = np.where(mask == 1)[0]
-                            num_rand = max(1, int(len(unmasked_idx) * self_mask_fraction))
-                            rand_mask_idx = np.random.choice(unmasked_idx, num_rand, replace=False)
-
-                            mask_self = mask.copy()
-                            mask_self[rand_mask_idx] = 0
-                            mask_self_tensor = torch.tensor(mask_self, dtype=torch.float32).to(self.device)
-
-                            self_loss = loss_fn(pred * (1 - mask_self_tensor),
-                                        y_tensor * (1 - mask_self_tensor))
-                            loss_total += lambda_self * self_loss
+                        if train_self:
+                            training_keep, holdout = sample_self_supervised_mask(
+                                source_keep, self_mask_fraction
+                            )
+                            training_hidden = torch.as_tensor(~training_keep, device=self.device)
+                            training_input = observed_tensor.masked_fill(
+                                training_hidden, 0
+                            ).unsqueeze(1)
+                            holdout_indices = torch.as_tensor(holdout, device=self.device)
+                            training_prediction = model(training_input, edge_index).reshape(-1)
+                            loss_total += lambda_self * loss_fn(
+                                training_prediction[holdout_indices],
+                                observed_tensor[holdout_indices],
+                            )
 
                         # Save training loss:
                         training_loss[e,p,epoch] = loss_total
@@ -328,9 +334,12 @@ class ContinuumEstimationNN(ContinuumEstimationInterp):
                             if epoch % 50 == 0:
                                 logger.info(f"[E{e} Phi{p}] Epoch {epoch}/{epochs}: Loss {loss_total.item():.6f}")
 
-                    # Combine prediction with unmasked data
-                    pred_np = pred.detach().cpu().numpy().reshape(npix)
-                    inpainted[e, p] = y * mask + pred_np * (1 - mask)
+                    if train_self:
+                        # Restore the holdouts so inference sees all counts outside the source mask.
+                        with torch.no_grad():
+                            prediction = model(inference_input, edge_index).reshape(-1)
+                    predicted_counts = prediction.detach().cpu().numpy().reshape(npix)
+                    inpainted[e, p] = np.where(source_keep, observed, predicted_counts)
     
         # write training loss array to file:
         np.save(f"{nn_model_savename}_training_loss",training_loss)
@@ -518,10 +527,14 @@ class ContinuumEstimationNN(ContinuumEstimationInterp):
         if evaluate_only == True:
             if not background_model or not inpainted_file:
                 raise ValueError("--evaluate-only requires --background_model and --inpainted-file")
-            true_hist = Histogram.open(background_model)
-            inpainted_hist = Histogram.open(inpainted_file)
-            self.evaluate_inpainting_accuracy(true_hist, 
-                    inpainted_hist, prefix=prefix, show_plots=show_plots)
+            true_hist, _ = self.load_projected_model(background_model)
+            inpainted_hist, _ = self.load_projected_model(inpainted_file)
+            _, psr_map = self.load_projected_psr(psr_file)
+            mask_map = self.mask_from_cumdist_vectorized(psr_map, containment=containment)
+            self.evaluate_inpainting_accuracy(
+                true_hist, inpainted_hist, prefix=prefix, show_plots=show_plots,
+                masked_cells=mask_map == 0,
+            )
         
             return
 
@@ -568,7 +581,10 @@ class ContinuumEstimationNN(ContinuumEstimationInterp):
         # Inline evaluation
         if evaluate:
             inpainted_hist = Histogram(input_data_proj.axes, contents=self.inpainted_maps, sparse=True)
-            self.evaluate_inpainting_accuracy(model_proj, inpainted_hist, prefix=prefix, show_plots=show_plots)
+            self.evaluate_inpainting_accuracy(
+                model_proj, inpainted_hist, prefix=prefix, show_plots=show_plots,
+                masked_cells=mask_map == 0,
+            )
 
         end_time = time.time()
         logger.info(f"Total time elapsed: {end_time - start_time:.2f} seconds")
